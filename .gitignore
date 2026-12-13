@@ -11,3 +11,4 @@ app/build/
 .env
 .DS_Store
 Thumbs.db
+.codegraph/

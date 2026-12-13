@@ -4,23 +4,20 @@
 
 ## Key Capabilities
 
-- **Pure 64-bit Jetpack Compose App (`minSdk 29`, `targetSdk 35`)**: Zero 32-bit native `.so` binaries; installs natively on Galaxy S25 Ultra without Play Store dependency.
+- **Pure 64-bit Jetpack Compose App (`minSdk 29`, `targetSdk 35`, `v2.1.0`)**: Five bottom tabs (**遙控 Capture · 相簿 Gallery · 縫合 Stitch · 剪輯 Reframe · 工具 Tools**), zero 32-bit native `.so` binaries; installs natively on Galaxy S25 Ultra without Play Store dependency.
 - **Direct Open Spherical Camera (OSC) Control on Port `6624`**:
-  - Dual-network `WifiNetworkSpecifier` / `CompanionDeviceManager` support (`LGR105_*.OSC`, default passphrase `00` + last 6 chars) keeps **5G mobile data active** while connected to the camera.
-  - Automatic RTC `dateTimeZone` clock synchronization immediately on connect.
-  - Full capture controls: 16MP 360° photo, 360° 5.1-channel video recording, EV compensation, 5-second live preview peek (automatically stopped before recording to prevent overheating), optional seam guide overlay, and physical volume-key shutter.
-- **20-Minute Anti-Stop Watchdog & Safe Guards**:
-  - Configurable auto-split/re-record watchdog (default `19m15s`) before the R105's 20-minute recording limit.
-  - Low-battery (`<= 7%`) safe-stop guard to cleanly finalize MP4 headers.
-  - `connectedDevice` Foreground Service with lock-screen quick remote notification (`Record/Stop`, `Photo`, `Disconnect`).
-- **On-Device OpenGL ES 3.0 360° Viewer & Samsung Gallery Integration**:
-  - Smooth spherical pan, pinch-to-zoom, and **Little Planet** stereographic toggle.
-  - Verifies/injects `GPano:ProjectionType="equirectangular"` XMP and optional phone GPS EXIF, then saves atomically via `MediaStore` (`IS_PENDING`) into `Pictures/R105_360/` so **Samsung Gallery opens 360° panoramas natively**.
+  - Dual-network `WifiNetworkSpecifier` / `CompanionDeviceManager` support (`LGR105_*.OSC`, default passphrase `00` + last 6 chars) keeps **5G mobile data active** while connected to the camera, plus a Quick Settings Tile (`連線 R105`).
+  - Automatic `captureMode` switching (`image` ↔ `video`), automatic RTC `dateTimeZone` clock synchronization on connect, manual ISO/shutter/WB/EV controls, offline blind recording (Wi-Fi can turn off after starting video), and stable **HTTP MJPEG Live Preview (`1280×768`)** with experimental UDP `1234` toggle in Tools.
+- **On-Device GPU Dual-Fisheye Stitching, Album One-Tap Playback & Quaternion Reframe**:
+  - **One-Tap Stitch & Play**: Tap any raw dual-fisheye MP4 in the Wi-Fi Camera Gallery (`/media/e/...`) or OTG/local Storage Access Framework (SAF) tab to stream-download, GPU-stitch (`OpenGL ES 3.0` → `2560×1280` Equirectangular + Spatial Media V2 `st3d`/`sv3d` + `5.1 AAC` passthrough or Stereo), and open straight into the interactive **360° / Little Planet** OpenGL player.
+  - **Quaternion SLERP Keyframe Reframe**: Place keyframes along a 360° video (timestamp, Yaw/Pitch/FOV, Little Planet toggle, Smoothstep or Linear easing) and hardware-transcode flat `9:16`, `16:9`, or `1:1` Stereo 48kHz AAC clips straight to `Movies/R105_Reframe/`.
+  - **20-Minute Anti-Stop Watchdog & Safe Guards**: Configurable auto-split/re-record watchdog (default `19m15s`), low-battery (`<= 7%`) safe-stop guard, Android 15 `mediaProcessing` / `connectedDevice` Foreground Services with lock-screen quick remote notification.
+  - **Samsung Gallery Integration**: Verifies/injects `GPano:ProjectionType="equirectangular"` XMP + phone GPS EXIF and saves atomically into `Pictures/R105_360/` for native 360° viewing in Samsung Gallery.
 - **Built-in Mock R105 Mode**: Loopback HTTP OSC server (`127.0.0.1`) for offline UI/viewer verification without hardware.
 
 ## Quick Install on Samsung Galaxy S25 Ultra (One UI 7 / 8)
 
-1. Download **`R105-OpenCompanion-v1.0.0-arm64.apk`** from [Releases](../../releases).
+1. Download **`R105-OpenCompanion-v2.1.0-arm64.apk`** from [Releases v2.1.0](https://github.com/jcbluenose131/r105-opencompanion-android/releases/tag/v2.1.0) (uninstall older versions first if switching keys).
 2. Temporarily disable Samsung **Auto Blocker** if prompted (`Settings → Security and privacy → Auto Blocker`), install the APK, and re-enable Auto Blocker afterwards.
 3. For long continuous recordings:
    - `Settings → Battery → Background usage limits → Never sleeping apps` → add **R105 OpenCompanion**.
