@@ -949,7 +949,7 @@ class CameraController(private val appContext: Context) {
     fun resetCalibration() {
         val reset = CalibrationProfile(ssidKey = _ui.value.calibration.ssidKey)
         mediaPipeline.calibrationStore.save(reset)
-        _ui.update { it.copy(calibration = reset, bannerMessage = "已重置為 R105 預設雙魚眼校正參數 (FOV 192°)") }
+        _ui.update { it.copy(calibration = reset, bannerMessage = "已重置為 R105 預設雙魚眼校正參數 (FOV 194° · 羽化 14°)") }
     }
 
     fun generateSeamPreview(sourceUriString: String? = null) {
@@ -1012,7 +1012,7 @@ class CameraController(private val appContext: Context) {
                         reframeSourceUri = uri.toString(),
                         reframeSourceName = name,
                         lastSavedUri = uri.toString(),
-                        bannerMessage = "✅ GPU 360° 縫合完成：$name（含 Spatial Media V2，已自動載入「剪輯」分頁）",
+                        bannerMessage = "✅ GPU 360° 縫合完成：$name（含 360° 全景標籤，已自動載入「剪輯」分頁）",
                     )
                 }
             },

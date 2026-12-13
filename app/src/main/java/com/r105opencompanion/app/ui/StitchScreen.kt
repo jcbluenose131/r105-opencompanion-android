@@ -72,7 +72,7 @@ fun StitchScreen(
                     fontSize = 12.sp,
                 )
                 Text(
-                    "待縫合影片：$pendingVideos 支（輸出 2560×1280 H.264 + Spatial Media V2 360° 標籤）",
+                    "待縫合影片：$pendingVideos 支（輸出 2560×1280 24Mbps + 360° 全景標籤）",
                     color = R105Colors.Accent,
                     fontSize = 13.sp,
                 )
@@ -143,7 +143,7 @@ fun StitchScreen(
                 ) {
                     Text("雙鏡頭校正 (${cal.ssidKey})", color = R105Colors.Text, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                     TextButton(onClick = { controller.resetCalibration() }) {
-                        Text("重設預設 192°")
+                        Text("重設預設 194°")
                     }
                 }
 
@@ -168,7 +168,7 @@ fun StitchScreen(
                 SliderRow("單鏡 FOV：${"%.1f°".format(cal.fovDeg)}", cal.fovDeg, 180f..210f) { v ->
                     controller.updateCalibration { it.copy(fovDeg = v) }
                 }
-                SliderRow("接縫融合寬度：${"%.1f°".format(cal.blendWidthDeg)}", cal.blendWidthDeg, 2f..30f) { v ->
+                SliderRow("接縫羽化寬度：${"%.1f°".format(cal.blendWidthDeg)}", cal.blendWidthDeg, 2f..30f) { v ->
                     controller.updateCalibration { it.copy(blendWidthDeg = v) }
                 }
                 SliderRow("水平校正 (Roll)：${"%.1f°".format(cal.rollDeg)}", cal.rollDeg, -15f..15f) { v ->

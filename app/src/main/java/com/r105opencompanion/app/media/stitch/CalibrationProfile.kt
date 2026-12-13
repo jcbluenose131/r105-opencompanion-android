@@ -5,18 +5,20 @@ import org.json.JSONObject
 
 /**
  * Per-camera Paul Bourke dual-fisheye geometric & exposure calibration profile.
- * Default FOV = 192 deg is empirically calibrated against real LG-R105 video/photo pairs.
+ * Default FOV = 194 deg, blendWidthDeg = 14 deg, radius = 0.4925 (0.5 * 0.985)
+ * are calibrated against real LG-R105 dual-fisheye video/photo footage and aligned
+ * with Desktop R105-Revive Studio v1.2.0.
  */
 data class CalibrationProfile(
     val ssidKey: String = "default",
-    val fovDeg: Float = 192f,
+    val fovDeg: Float = 194f,
     val frontCx: Float = 0.5f,
     val frontCy: Float = 0.5f,
-    val frontRadius: Float = 0.502f,
+    val frontRadius: Float = 0.4925f,
     val backCx: Float = 0.5f,
     val backCy: Float = 0.5f,
-    val backRadius: Float = 0.502f,
-    val blendWidthDeg: Float = 12f,
+    val backRadius: Float = 0.4925f,
+    val blendWidthDeg: Float = 14f,
     val yawDeg: Float = 0f,
     val pitchDeg: Float = 0f,
     val rollDeg: Float = 0f,
@@ -43,14 +45,14 @@ data class CalibrationProfile(
             val o = JSONObject(raw)
             CalibrationProfile(
                 ssidKey = o.optString("ssidKey", "default"),
-                fovDeg = o.optDouble("fovDeg", 192.0).toFloat(),
+                fovDeg = o.optDouble("fovDeg", 194.0).toFloat(),
                 frontCx = o.optDouble("frontCx", 0.5).toFloat(),
                 frontCy = o.optDouble("frontCy", 0.5).toFloat(),
-                frontRadius = o.optDouble("frontRadius", 0.502).toFloat(),
+                frontRadius = o.optDouble("frontRadius", 0.4925).toFloat(),
                 backCx = o.optDouble("backCx", 0.5).toFloat(),
                 backCy = o.optDouble("backCy", 0.5).toFloat(),
-                backRadius = o.optDouble("backRadius", 0.502).toFloat(),
-                blendWidthDeg = o.optDouble("blendWidthDeg", 12.0).toFloat(),
+                backRadius = o.optDouble("backRadius", 0.4925).toFloat(),
+                blendWidthDeg = o.optDouble("blendWidthDeg", 14.0).toFloat(),
                 yawDeg = o.optDouble("yawDeg", 0.0).toFloat(),
                 pitchDeg = o.optDouble("pitchDeg", 0.0).toFloat(),
                 rollDeg = o.optDouble("rollDeg", 0.0).toFloat(),

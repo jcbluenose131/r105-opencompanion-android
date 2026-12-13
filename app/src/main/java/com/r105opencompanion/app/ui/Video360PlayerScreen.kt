@@ -225,7 +225,7 @@ fun Video360PlayerScreen(
                     colors = ButtonDefaults.buttonColors(containerColor = R105Colors.Accent),
                     modifier = Modifier.weight(1f),
                 ) {
-                    Text("✂️ 去剪輯 (Reframe)", color = Color(0xFF061527), fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    Text("✂️ 平面裁切", color = Color(0xFF061527), fontWeight = FontWeight.Bold, fontSize = 12.sp)
                 }
                 OutlinedButton(
                     onClick = {

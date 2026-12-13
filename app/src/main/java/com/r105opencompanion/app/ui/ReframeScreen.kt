@@ -71,7 +71,12 @@ fun ReframeScreen(
             modifier = Modifier.fillMaxWidth(),
         ) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("360° 平面關鍵影格剪輯 (Quaternion SLERP)", color = R105Colors.Text, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Text("平面裁切（轉一般直式／橫式影片）", color = R105Colors.Text, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    "從 360° 影片挑角度，輸出 IG Reels／YouTube／LINE 可直接看的一般影片",
+                    color = R105Colors.TextMuted,
+                    fontSize = 12.sp,
+                )
                 Text(
                     if (ui.reframeSourceName.isBlank()) "尚未選擇已縫合 360° MP4" else "目前來源：${ui.reframeSourceName}",
                     color = if (ui.reframeSourceName.isBlank()) R105Colors.TextMuted else R105Colors.Accent,
@@ -225,7 +230,7 @@ fun ReframeScreen(
                 .height(52.dp),
         ) {
             Text(
-                if (ui.reframeExporting) "正在 GPU 渲染平面短片…" else "🎬 匯出社群平面短片 (Stereo 48kHz AAC)",
+                if (ui.reframeExporting) "正在 GPU 渲染平面影片…" else "🎬 匯出一般平面影片 (立體聲 48kHz AAC)",
                 color = Color(0xFF061527),
                 fontWeight = FontWeight.Bold,
             )

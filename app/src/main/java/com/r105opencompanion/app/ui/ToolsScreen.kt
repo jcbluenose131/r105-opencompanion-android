@@ -106,8 +106,8 @@ fun ToolsScreen(
                     }
                 }
                 ToolSwitchRow(
-                    title = "寫入 GPS 與 360° Spatial / GPano 標籤",
-                    subtitle = "讓三星相簿 / Google Photos / YouTube 正確辨識全景與地點",
+                    title = "自動寫入 GPS 與 360° 全景標籤 (GPano / Spatial)",
+                    subtitle = "幫照片與影片貼上 360° 辨識標籤，讓三星相簿／Google 相簿／YouTube 自動以全景模式開啟",
                     checked = ui.attachPhoneGps,
                     onCheckedChange = { controller.setAttachPhoneGps(it) },
                 )
