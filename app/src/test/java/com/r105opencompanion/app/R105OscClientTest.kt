@@ -58,12 +58,14 @@ class R105OscClientTest {
             val opts = client.getOptions(sid)
             assertEquals(0.5, opts.exposureCompensation, 0.01)
 
+            client.setOptions(JSONObject().put("captureMode", "video"), sid)
             client.startCapture(sid)
             assertTrue(client.getState().isRecording)
 
             val stopped = client.stopCapture(sid)
             assertEquals(1, stopped.size)
             assertFalse(client.getState().isRecording)
+            client.setOptions(JSONObject().put("captureMode", "image"), sid)
 
             val files = client.listFiles()
             assertTrue(files.size >= 3)

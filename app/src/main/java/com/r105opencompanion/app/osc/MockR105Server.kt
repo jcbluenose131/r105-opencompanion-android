@@ -211,6 +211,9 @@ class MockR105Server(
                 doneJson(name, JSONObject())
             }
             "camera.takePicture" -> {
+                if (captureMode != "image") {
+                    return@handleCommand errorJson(name, "disabledCommand", "parameter is currently disabled")
+                }
                 val id = seq.incrementAndGet()
                 val fileName = "R%07d_360.jpg".format(id)
                 val uri = "/storage/emulated/0/DCIM/LGCAM/$fileName"
@@ -228,6 +231,9 @@ class MockR105Server(
                 doneJson(name, JSONObject().put("fileUri", uri).put("fileUrl", uri))
             }
             "camera.startCapture" -> {
+                if (captureMode != "video") {
+                    return@handleCommand errorJson(name, "disabledCommand", "parameter is currently disabled")
+                }
                 isRecording = true
                 recordStartMs = System.currentTimeMillis()
                 seq.incrementAndGet()

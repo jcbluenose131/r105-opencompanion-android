@@ -25,7 +25,7 @@
 3. For long continuous recordings:
    - `Settings → Battery → Background usage limits → Never sleeping apps` → add **R105 OpenCompanion**.
    - Advanced Wi-Fi settings → disable **Switch to mobile data** when connecting manually to `LGR105_*.OSC`.
-4. Power on LG-R105 (hold Power 1s), double-press **Power + Shutter** until the blue Wi-Fi LED blinks, and tap Connect inside the app.
+4. Power on LG-R105 (hold Power 1s), perform a fast mouse-style double-click on **Power + Shutter** together (the blue LED flashes once to confirm Wi-Fi AP is active — no continuous blinking needed), and tap Connect inside the app.
 
 For desktop dual-fisheye MP4 stitching, Spatial Media V2 (`sv3d`/`st3d`) injection, `16:9` / `9:16` / `1:1` reframing, and the zero-install microSD web remote, see the companion desktop project: [`jcbluenose131/r105-revive`](https://github.com/jcbluenose131/r105-revive).
 

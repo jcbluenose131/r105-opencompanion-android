@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.sp
 import com.r105opencompanion.app.link.CameraController
 import com.r105opencompanion.app.link.CompanionUiState
 import com.r105opencompanion.app.link.ConnectionStatus
+import com.r105opencompanion.app.osc.R105Protocol
 
 @Composable
 fun CaptureScreen(
@@ -230,11 +231,12 @@ private fun DisconnectedPanel(
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("連線 LG 360 CAM (LG-R105)", color = R105Colors.Text, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 Text(
-                    "1. 長按電源鍵 1 秒開機（綠燈亮）\n2. 同時雙按「電源 + 快門」啟動 Wi-Fi（藍燈閃爍）\n3. 專屬直連模式會自動保持 S25 Ultra 5G 行動網路不中斷",
+                    "1. 先拔除 USB 線，長按電源鍵 1 秒開機（綠燈亮）\n2. 像滑鼠雙擊一樣，0.5 秒內同時「喀喀」連按兩下電源＋快門（藍燈閃一下即開啟 Wi-Fi，不需持續閃爍）\n3. 專屬直連模式會自動保持 S25 Ultra 5G 行動網路不中斷",
                     color = R105Colors.TextMuted,
                     fontSize = 13.sp,
                 )
 
+                val derivedHint = remember(ui.ssid) { R105Protocol.computeDefaultPassword(ui.ssid) }
                 OutlinedTextField(
                     value = ui.ssid,
                     onValueChange = { controller.updateWifiCredentials(it, ui.passphrase) },
@@ -245,7 +247,11 @@ private fun DisconnectedPanel(
                 OutlinedTextField(
                     value = ui.passphrase,
                     onValueChange = { controller.updateWifiCredentials(ui.ssid, it) },
-                    label = { Text("Wi-Fi 密碼（留空自動套用 00 + 後六碼）") },
+                    label = {
+                        Text(
+                            if (derivedHint.length == 8) "Wi-Fi 密碼（留空自動套用 $derivedHint）" else "Wi-Fi 密碼（留空自動套用 00 + 後六碼）",
+                        )
+                    },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )

@@ -44,7 +44,16 @@ fun ViewerScreen(
     val context = LocalContext.current
     var projection by remember { mutableStateOf(Projection.RECTILINEAR) }
     val bitmap = remember(jpegBytes) {
-        BitmapFactory.decodeByteArray(jpegBytes, 0, jpegBytes.size)
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(jpegBytes, 0, jpegBytes.size, bounds)
+        var sample = 1
+        while (bounds.outWidth / sample > 4096) sample *= 2
+        BitmapFactory.decodeByteArray(
+            jpegBytes,
+            0,
+            jpegBytes.size,
+            BitmapFactory.Options().apply { inSampleSize = sample },
+        )
     }
     val panoView = remember { PanoramaView(context) }
 

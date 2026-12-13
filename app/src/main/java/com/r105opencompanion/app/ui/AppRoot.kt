@@ -237,7 +237,7 @@ private fun TopStatusBar(
                     overflow = TextOverflow.Ellipsis,
                 )
                 val statusLabel = when (ui.status) {
-                    ConnectionStatus.DISCONNECTED -> "未連線 · 請開啟 R105 並雙按電源+快門開啟 Wi-Fi"
+                    ConnectionStatus.DISCONNECTED -> "未連線 · 開機後快節奏雙按「電源+快門」開 Wi-Fi"
                     ConnectionStatus.CONNECTING -> "連線中…"
                     ConnectionStatus.ERROR -> "連線失敗"
                     ConnectionStatus.CONNECTED -> {

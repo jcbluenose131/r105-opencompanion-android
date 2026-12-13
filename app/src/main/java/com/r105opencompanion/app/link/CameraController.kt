@@ -90,9 +90,8 @@ class CameraController(private val appContext: Context) {
     val ui: StateFlow<CompanionUiState> = _ui.asStateFlow()
 
     fun updateWifiCredentials(ssid: String, passphrase: String) {
-        val autoPass = if (passphrase.isBlank() && ssid.isNotBlank()) R105Protocol.computeDefaultPassword(ssid) else passphrase
-        prefs.edit().putString(PREF_SSID, ssid).putString(PREF_PASS, autoPass).apply()
-        _ui.update { it.copy(ssid = ssid, passphrase = autoPass) }
+        prefs.edit().putString(PREF_SSID, ssid).putString(PREF_PASS, passphrase).apply()
+        _ui.update { it.copy(ssid = ssid, passphrase = passphrase) }
     }
 
     fun setWatchdog(enabled: Boolean, limitSec: Int = _ui.value.watchdogLimitSec) {
@@ -320,6 +319,7 @@ class CameraController(private val appContext: Context) {
             _ui.update { it.copy(isBusy = true, busyText = "正在拍攝 16MP 360° 照片…", lastError = null) }
             try {
                 stopLivePreview()
+                ensureCaptureMode(osc, "image")
                 val uri = osc.takePicture(sessionId)
                 vibratePulse(short = true)
                 EventLog.log("拍照完成: $uri")
@@ -338,7 +338,7 @@ class CameraController(private val appContext: Context) {
         val osc = client ?: return
         val currentlyRec = _ui.value.state.isRecording
         scope.launch {
-            _ui.update { it.copy(isBusy = true, busyText = if (currentlyRec) "正在安全停止並存檔…" else "正在啟動錄影…", lastError = null) }
+            _ui.update { it.copy(isBusy = true, busyText = if (currentlyRec) "正在安全停止並存檔…" else "正在切換錄影模式並啟動錄影…", lastError = null) }
             try {
                 if (currentlyRec) {
                     val saved = osc.stopCapture(sessionId)
@@ -349,11 +349,12 @@ class CameraController(private val appContext: Context) {
                     updateNotification(_ui.value.info.model, freshState)
                     refreshFiles()
                 } else {
-                    // Crucial safety: stop live preview before starting video capture to reduce heat & RAM pressure
+                    // Crucial safety: stop live preview AND switch LG-R105 captureMode to video first
                     stopLivePreview()
+                    ensureCaptureMode(osc, "video")
                     osc.startCapture(sessionId)
                     vibratePulse(short = true)
-                    EventLog.log("開始錄影（已自動關閉即時預覽以節電降溫）")
+                    EventLog.log("開始錄影（已切換至 video 模式並自動關閉即時預覽）")
                     val freshState = runCatching { osc.getState() }.getOrDefault(_ui.value.state.copy(captureStatus = "shooting"))
                     _ui.update { it.copy(state = freshState, bannerMessage = "● 錄影中（可安心鎖屏，手機不休眠）") }
                     updateNotification(_ui.value.info.model, freshState)
@@ -364,6 +365,18 @@ class CameraController(private val appContext: Context) {
             } finally {
                 _ui.update { it.copy(isBusy = false, busyText = "") }
             }
+        }
+    }
+
+    private suspend fun ensureCaptureMode(osc: R105OscClient, targetMode: String) {
+        if (_ui.value.options.captureMode.equals(targetMode, ignoreCase = true)) return
+        osc.setOptions(JSONObject().put("captureMode", targetMode), sessionId)
+        delay(350L)
+        val refreshed = runCatching { osc.getOptions(sessionId) }.getOrNull()
+        if (refreshed != null) {
+            _ui.update { it.copy(options = refreshed) }
+        } else {
+            _ui.update { it.copy(options = it.options.copy(captureMode = targetMode)) }
         }
     }
 
