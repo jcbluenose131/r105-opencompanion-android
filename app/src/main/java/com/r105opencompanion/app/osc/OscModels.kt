@@ -11,6 +11,7 @@ data class CameraInfo(
     val serialNumber: String = "",
     val firmwareVersion: String = "",
     val apiSupported: List<String> = emptyList(),
+    val apiLevel: List<Int> = listOf(1, 2),
     val rawJson: String = "",
 )
 
@@ -51,22 +52,33 @@ data class CameraFile(
 data class CameraOptionsSnapshot(
     val captureMode: String = "image",
     val captureModeSupport: List<String> = listOf("image", "video"),
+    val cameraId: String = "full-rear-camera",
     val exposureProgram: Int = 2,
     val whiteBalance: String = "auto",
     val whiteBalanceSupport: List<String> = listOf("auto", "daylight", "cloudy-daylight", "incandescent", "fluorescent"),
     val exposureCompensation: Double = 0.0,
+    val lgIso: Int = 0,
+    val lgShutterSpeed: String = "0",
     val fileFormatWidth: Int = 0,
     val fileFormatHeight: Int = 0,
+    val remainingVideoMinutes: Int = -1,
+    val remainingSpaceBytes: Long = -1L,
+    val sleepDelaySec: Int = 300,
     val dateTimeZone: String = "",
     val rawJson: String = "",
-)
+) {
+    val is360Mode: Boolean
+        get() = cameraId.startsWith("full", ignoreCase = true)
+}
 
 object R105Protocol {
     const val DEFAULT_HOST = "192.168.43.1"
     const val DEFAULT_PORT = 6624
+    const val UDP_PREVIEW_PORT = 1234
     const val SSID_PREFIX = "LGR105_"
     const val DEFAULT_WATCHDOG_SEC = 1155 // 19 min 15 sec (safely before 20 min hardware split/cap)
     const val LOW_BATTERY_STOP_THRESHOLD = 0.07f
+    const val LARGE_WIFI_VIDEO_WARN_BYTES = 300L * 1024L * 1024L
 
     /** Derives default LG R105 AP password: "00" + last 6 chars before ".OSC". */
     fun computeDefaultPassword(ssid: String): String {

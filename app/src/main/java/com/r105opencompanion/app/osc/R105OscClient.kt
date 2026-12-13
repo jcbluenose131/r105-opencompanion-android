@@ -21,7 +21,7 @@ class OscException(val code: String, override val message: String) : IOException
 class R105OscClient(
     private val host: String = R105Protocol.DEFAULT_HOST,
     private val port: Int = R105Protocol.DEFAULT_PORT,
-    private val network: Network? = null,
+    val network: Network? = null,
     private val connectTimeoutMs: Int = 5000,
     private val readTimeoutMs: Int = 15000,
 ) {
@@ -37,12 +37,18 @@ class R105OscClient(
                 for (i in 0 until arr.length()) add(arr.optString(i))
             }
         }
+        val levels = buildList {
+            json.optJSONArray("apiLevel")?.let { arr ->
+                for (i in 0 until arr.length()) add(arr.optInt(i))
+            }
+        }
         CameraInfo(
             manufacturer = json.optString("manufacturer", "LG Electronics"),
             model = json.optString("model", "LG-R105"),
             serialNumber = json.optString("serialNumber", ""),
             firmwareVersion = json.optString("firmwareVersion", ""),
             apiSupported = apiList,
+            apiLevel = levels,
             rawJson = raw,
         )
     }
@@ -89,11 +95,17 @@ class R105OscClient(
             listOf(
                 "captureMode",
                 "captureModeSupport",
+                "_cameraId",
                 "whiteBalance",
                 "whiteBalanceSupport",
                 "exposureCompensation",
                 "exposureProgram",
+                "_lgISO",
+                "_lgShutterSpeed",
                 "fileFormat",
+                "remainingVideoMinutes",
+                "remainingSpace",
+                "sleepDelay",
                 "dateTimeZone",
             )
         )
@@ -105,13 +117,19 @@ class R105OscClient(
         return CameraOptionsSnapshot(
             captureMode = opts.optString("captureMode", "image"),
             captureModeSupport = jsonArrayToList(opts.optJSONArray("captureModeSupport")).ifEmpty { listOf("image", "video") },
+            cameraId = opts.optString("_cameraId", "full-rear-camera"),
             exposureProgram = opts.optInt("exposureProgram", 2),
             whiteBalance = opts.optString("whiteBalance", "auto"),
             whiteBalanceSupport = jsonArrayToList(opts.optJSONArray("whiteBalanceSupport"))
                 .ifEmpty { listOf("auto", "daylight", "cloudy-daylight", "incandescent", "fluorescent") },
             exposureCompensation = opts.optDouble("exposureCompensation", 0.0),
+            lgIso = opts.optInt("_lgISO", 0),
+            lgShutterSpeed = opts.optString("_lgShutterSpeed", "0"),
             fileFormatWidth = fmt?.optInt("width", 0) ?: 0,
             fileFormatHeight = fmt?.optInt("height", 0) ?: 0,
+            remainingVideoMinutes = opts.optInt("remainingVideoMinutes", -1),
+            remainingSpaceBytes = opts.optLong("remainingSpace", -1L),
+            sleepDelaySec = opts.optInt("sleepDelay", 300),
             dateTimeZone = opts.optString("dateTimeZone", ""),
             rawJson = opts.toString(),
         )
@@ -144,6 +162,19 @@ class R105OscClient(
         if (urls.isNotEmpty()) return urls
         val single = res.optString("fileUri", res.optString("fileUrl", ""))
         return if (single.isNotEmpty()) listOf(single) else emptyList()
+    }
+
+    /** Triggers real-time ~15fps H.264/MPEG-TS preview over UDP port 1234. */
+    suspend fun startPreviewUdp(sessionId: String? = null) {
+        val params = JSONObject()
+        if (!sessionId.isNullOrBlank()) params.put("sessionId", sessionId)
+        executeCommand("camera._startPreview", params)
+    }
+
+    suspend fun stopPreviewUdp(sessionId: String? = null) {
+        val params = JSONObject()
+        if (!sessionId.isNullOrBlank()) params.put("sessionId", sessionId)
+        runCatching { executeCommand("camera._stopPreview", params) }
     }
 
     suspend fun listFiles(entryCount: Int = 50, startPosition: Int = 0): List<CameraFile> {
@@ -189,6 +220,44 @@ class R105OscClient(
             throw OscException("download_$status", "getImage failed ($status, $contentType): $preview")
         }
         bytes
+    }
+
+    /** Streams a full-size video or photo over Wi-Fi directly into [destFile] to avoid heap OOM. */
+    suspend fun downloadFileToFile(fileUri: String, destFile: java.io.File): Long = withContext(Dispatchers.IO) {
+        val targetUrl = if (fileUri.startsWith("http://") || fileUri.startsWith("https://")) {
+            URL(fileUri)
+        } else {
+            URL("$baseUrl/osc/commands/execute")
+        }
+        val conn = (if (network != null) network.openConnection(targetUrl) else targetUrl.openConnection()) as HttpURLConnection
+        conn.connectTimeout = connectTimeoutMs
+        conn.readTimeout = 180_000
+        conn.useCaches = false
+        try {
+            if (fileUri.startsWith("http://") || fileUri.startsWith("https://")) {
+                conn.requestMethod = "GET"
+            } else {
+                conn.requestMethod = "POST"
+                conn.doOutput = true
+                conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                val payload = JSONObject()
+                    .put("name", "camera.getImage")
+                    .put("parameters", JSONObject().put("fileUri", fileUri))
+                    .toString()
+                conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+            }
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                throw OscException("download_$code", "Streaming download failed ($code)")
+            }
+            conn.inputStream.use { input ->
+                destFile.outputStream().use { out ->
+                    return@withContext input.copyTo(out, bufferSize = 65_536)
+                }
+            }
+        } finally {
+            conn.disconnect()
+        }
     }
 
     suspend fun getThumbnail(fileUri: String): ByteArray {

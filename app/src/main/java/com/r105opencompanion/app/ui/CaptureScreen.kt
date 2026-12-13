@@ -5,6 +5,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,8 +27,15 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -37,10 +45,13 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import com.r105opencompanion.app.link.CameraController
 import com.r105opencompanion.app.link.CompanionUiState
 import com.r105opencompanion.app.link.ConnectionStatus
 import com.r105opencompanion.app.osc.R105Protocol
+import com.r105opencompanion.app.viewer.LiveViewGlSurface
+import com.r105opencompanion.app.viewer.LiveViewProjection
 
 @Composable
 fun CaptureScreen(
@@ -53,13 +64,23 @@ fun CaptureScreen(
         return
     }
 
+    var showManualExposure by remember { mutableStateOf(false) }
+    var selectedProj by remember { mutableStateOf(LiveViewProjection.SPHERE_360) }
+    var udpStreamRequested by remember { mutableStateOf(false) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            if (udpStreamRequested) controller.stopUdpLiveView()
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .padding(14.dp),
         verticalArrangement = Arrangement.SpaceBetween,
     ) {
-        // Top half: Live View / Seam Guide card
+        // Top half: Live View (UDP 1234 interactive 360° GL OR HTTP MJPEG fallback OR Standby)
         Surface(
             color = R105Colors.Surface,
             shape = RoundedCornerShape(16.dp),
@@ -70,7 +91,38 @@ fun CaptureScreen(
         ) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 val frame = ui.previewFrame
-                if (frame != null && ui.isLivePreviewActive) {
+                if (udpStreamRequested && ui.useUdpLiveView && !ui.isMockMode && !ui.state.isRecording) {
+                    AndroidView(
+                        factory = { ctx ->
+                            LiveViewGlSurface(
+                                context = ctx,
+                                onSurfaceReady = { surface -> controller.startUdpLiveView(surface) },
+                                onSurfaceDestroyed = { controller.stopUdpLiveView() },
+                            )
+                        },
+                        update = { view ->
+                            view.calibration = ui.calibration
+                            view.liveProjection = selectedProj
+                            view.showSeamGuide = ui.showSeamGuide
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    // Floating projection selector pills
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        LiveViewProjection.entries.forEach { mode ->
+                            FilterChip(
+                                selected = selectedProj == mode,
+                                onClick = { selectedProj = mode },
+                                label = { Text(mode.label, fontSize = 11.sp) },
+                            )
+                        }
+                    }
+                } else if (frame != null && ui.isLivePreviewActive) {
                     val bmp = remember(frame) { BitmapFactory.decodeByteArray(frame, 0, frame.size) }
                     if (bmp != null) {
                         Image(
@@ -92,11 +144,16 @@ fun CaptureScreen(
                             fontWeight = FontWeight.Bold,
                         )
                         Spacer(Modifier.height(8.dp))
+                        val sdText = if (ui.options.remainingVideoMinutes >= 0) {
+                            " · SD 卡剩餘約 ${ui.options.remainingVideoMinutes} 分鐘"
+                        } else {
+                            ""
+                        }
                         Text(
                             text = if (ui.state.isRecording) {
-                                "已錄製 ${ui.state.recordedTimeSec} 秒 · 看門狗將自動於 ${ui.watchdogLimitSec / 60}m${ui.watchdogLimitSec % 60}s 安全分段續錄"
+                                "已錄製 ${ui.state.recordedTimeSec} 秒 · 看門狗於 ${ui.watchdogLimitSec / 60}m${ui.watchdogLimitSec % 60}s 安全分段$sdText"
                             } else {
-                                "已自動關閉即時串流以節電降溫，需要構圖時可點下方「5 秒預覽」確認視野。"
+                                "鏡頭：${if (ui.options.is360Mode) "360° 全景雙鏡" else "180° 廣角單鏡"}$sdText\n可點擊下方「即時預覽」啟動 15fps 拖曳取景或「脫機盲錄」。"
                             },
                             color = R105Colors.TextMuted,
                             fontSize = 13.sp,
@@ -104,7 +161,7 @@ fun CaptureScreen(
                     }
                 }
 
-                if (ui.showSeamGuide) {
+                if (ui.showSeamGuide && !udpStreamRequested) {
                     Canvas(modifier = Modifier.fillMaxSize()) {
                         val midX = size.width / 2f
                         drawLine(
@@ -118,54 +175,71 @@ fun CaptureScreen(
             }
         }
 
-        Spacer(Modifier.height(12.dp))
-
-        // Quick exposure / preview chips
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            OutlinedButton(
-                onClick = { controller.toggleLivePreview(peekSeconds = 5) },
-                modifier = Modifier.weight(1f),
-            ) {
-                Text(if (ui.isLivePreviewActive) "關閉預覽" else "5 秒預覽")
-            }
-            OutlinedButton(
-                onClick = { controller.setShowSeamGuide(!ui.showSeamGuide) },
-                modifier = Modifier.weight(1f),
-            ) {
-                Text(if (ui.showSeamGuide) "隱藏接縫線" else "接縫安全線")
-            }
-        }
-
         Spacer(Modifier.height(8.dp))
 
-        // Exposure compensation bar
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("EV:", color = R105Colors.TextMuted, fontSize = 12.sp)
-            listOf(-1.0, -0.5, 0.0, 0.5, 1.0).forEach { ev ->
-                FilterChip(
-                    selected = kotlin.math.abs(ui.options.exposureCompensation - ev) < 0.05,
-                    onClick = { controller.setExposureCompensation(ev) },
-                    label = { Text(if (ev > 0) "+$ev" else "$ev", fontSize = 11.sp) },
-                    modifier = Modifier.weight(1f),
-                )
-            }
-        }
-
-        Spacer(Modifier.height(12.dp))
-
-        // Bottom 40% One-hand Giant Ergonomic Action Area
+        // Quick Mode & Preview Strip (360/180 lens toggle + Live View + Seam Guide + Manual Exposure)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(86.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            FilterChip(
+                selected = ui.options.is360Mode,
+                onClick = { controller.toggleLensMode() },
+                label = { Text(if (ui.options.is360Mode) "360° 雙鏡" else "180° 單鏡", fontSize = 12.sp) },
+            )
+            OutlinedButton(
+                onClick = {
+                    if (ui.useUdpLiveView && !ui.isMockMode) {
+                        val next = !udpStreamRequested
+                        udpStreamRequested = next
+                        if (!next) controller.stopUdpLiveView()
+                    } else {
+                        controller.toggleLivePreview(peekSeconds = 5)
+                    }
+                },
+            ) {
+                val active = udpStreamRequested || ui.isLivePreviewActive
+                Text(if (active) "關閉預覽" else if (ui.useUdpLiveView && !ui.isMockMode) "15fps 預覽" else "5 秒預覽", fontSize = 12.sp)
+            }
+            OutlinedButton(onClick = { controller.setShowSeamGuide(!ui.showSeamGuide) }) {
+                Text(if (ui.showSeamGuide) "隱藏接縫" else "接縫線", fontSize = 12.sp)
+            }
+            OutlinedButton(onClick = { showManualExposure = !showManualExposure }) {
+                Text(if (showManualExposure) "收起手動" else "手動曝光", fontSize = 12.sp)
+            }
+        }
+
+        if (showManualExposure) {
+            ManualExposureDrawer(ui = ui, controller = controller)
+        } else {
+            // Compact EV bar
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("EV:", color = R105Colors.TextMuted, fontSize = 12.sp)
+                listOf(-1.0, -0.5, 0.0, 0.5, 1.0).forEach { ev ->
+                    FilterChip(
+                        selected = kotlin.math.abs(ui.options.exposureCompensation - ev) < 0.05,
+                        onClick = { controller.setExposureCompensation(ev) },
+                        label = { Text(if (ev > 0) "+$ev" else "$ev", fontSize = 11.sp) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(6.dp))
+
+        // Bottom One-hand Giant Ergonomic Action Area + Fire-and-Forget button
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(80.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Button(
                 onClick = { controller.takePhoto() },
@@ -175,7 +249,7 @@ fun CaptureScreen(
                     .weight(1f)
                     .fillMaxSize(),
             ) {
-                Text("📷 拍 360° 照片", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color(0xFF061527))
+                Text("📷 拍 360° 照", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color(0xFF061527))
             }
 
             Button(
@@ -192,17 +266,71 @@ fun CaptureScreen(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
                         modifier = Modifier
-                            .width(12.dp)
-                            .height(12.dp)
+                            .width(11.dp)
+                            .height(11.dp)
                             .background(if (ui.state.isRecording) Color.White else R105Colors.RecRed, CircleShape),
                     )
-                    Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.width(6.dp))
                     Text(
                         text = if (ui.state.isRecording) "停止錄影" else "開始錄影",
-                        fontSize = 16.sp,
+                        fontSize = 15.sp,
                         fontWeight = FontWeight.Bold,
                         color = R105Colors.Text,
                     )
+                }
+            }
+        }
+
+        if (!ui.state.isRecording) {
+            TextButton(
+                onClick = { controller.startOfflineLongRecord() },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("🔥 啟動「脫機盲錄」（開錄後可關閉 Wi-Fi 省電長錄，拍完再重連停止）", color = R105Colors.Warn, fontSize = 12.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ManualExposureDrawer(ui: CompanionUiState, controller: CameraController) {
+    var iso by remember(ui.options.lgIso) { mutableIntStateOf(ui.options.lgIso) }
+    var shutter by remember(ui.options.lgShutterSpeed) { mutableStateOf(ui.options.lgShutterSpeed) }
+    var wb by remember(ui.options.whiteBalance) { mutableStateOf(ui.options.whiteBalance) }
+    var ev by remember(ui.options.exposureCompensation) { mutableDoubleStateOf(ui.options.exposureCompensation) }
+
+    Surface(
+        color = R105Colors.Surface2,
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+    ) {
+        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("ISO:", color = R105Colors.TextMuted, fontSize = 11.sp, modifier = Modifier.align(Alignment.CenterVertically))
+                listOf(0 to "Auto", 100 to "100", 200 to "200", 400 to "400", 800 to "800").forEach { (v, lbl) ->
+                    FilterChip(selected = iso == v, onClick = { iso = v }, label = { Text(lbl, fontSize = 11.sp) })
+                }
+            }
+            Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("快門:", color = R105Colors.TextMuted, fontSize = 11.sp, modifier = Modifier.align(Alignment.CenterVertically))
+                listOf("0" to "Auto", "1/125" to "1/125", "1/500" to "1/500", "1/1000" to "1/1000").forEach { (v, lbl) ->
+                    FilterChip(selected = shutter == v, onClick = { shutter = v }, label = { Text(lbl, fontSize = 11.sp) })
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("auto" to "自動白平衡", "daylight" to "日光", "cloudy-daylight" to "陰天").forEach { (v, lbl) ->
+                        FilterChip(selected = wb == v, onClick = { wb = v }, label = { Text(lbl, fontSize = 11.sp) })
+                    }
+                }
+                Button(onClick = { controller.setManualExposure(iso, shutter, wb, ev) }) {
+                    Text("套用", fontSize = 12.sp)
                 }
             }
         }

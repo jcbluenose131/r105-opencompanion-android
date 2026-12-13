@@ -54,9 +54,18 @@ class R105OscClientTest {
             val preview = client.getLivePreviewFrame()
             assertEquals(sample.size, preview.size)
 
-            client.setOptions(JSONObject().put("exposureCompensation", 0.5), sid)
+            client.setOptions(JSONObject().put("exposureCompensation", 0.5).put("_cameraId", "half-rear-camera").put("sleepDelay", 180), sid)
             val opts = client.getOptions(sid)
             assertEquals(0.5, opts.exposureCompensation, 0.01)
+            assertFalse(opts.is360Mode)
+            assertEquals(180, opts.sleepDelaySec)
+            assertTrue(opts.remainingVideoMinutes > 0)
+
+            client.startPreviewUdp(sid)
+            client.stopPreviewUdp(sid)
+
+            client.setOptions(JSONObject().put("_cameraId", "full-rear-camera"), sid)
+            assertTrue(client.getOptions(sid).is360Mode)
 
             client.setOptions(JSONObject().put("captureMode", "video"), sid)
             client.startCapture(sid)

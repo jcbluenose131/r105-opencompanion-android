@@ -22,6 +22,8 @@ import java.net.Inet4Address
 class CameraNetwork(context: Context) {
     private val connectivity = context.getSystemService(ConnectivityManager::class.java)
     private var callback: ConnectivityManager.NetworkCallback? = null
+    var activeNetwork: Network? = null
+        private set
 
     interface Listener {
         fun onAvailable(network: Network, host: String)
@@ -58,6 +60,7 @@ class CameraNetwork(context: Context) {
             override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) {
                 if (announced == network) return
                 announced = network
+                activeNetwork = network
                 val host = cameraHost(properties)
                 EventLog.log("Wi-Fi: 已綁定相機專用網段 (${properties.interfaceName}), host=$host")
                 listener.onAvailable(network, host)
@@ -66,11 +69,13 @@ class CameraNetwork(context: Context) {
             override fun onLost(network: Network) {
                 EventLog.log("Wi-Fi: 相機 Wi-Fi 中斷")
                 announced = null
+                if (activeNetwork == network) activeNetwork = null
                 listener.onLost()
             }
 
             override fun onUnavailable() {
                 EventLog.log("Wi-Fi: 找不到 LGR105 熱點或使用者取消授權")
+                activeNetwork = null
                 listener.onUnavailable()
             }
         }
@@ -85,6 +90,7 @@ class CameraNetwork(context: Context) {
         for (net in connectivity.allNetworks) {
             val caps = connectivity.getNetworkCapabilities(net) ?: continue
             if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                activeNetwork = net
                 return net
             }
         }
@@ -94,6 +100,7 @@ class CameraNetwork(context: Context) {
     fun release() {
         callback?.let { runCatching { connectivity.unregisterNetworkCallback(it) } }
         callback = null
+        activeNetwork = null
     }
 
     private fun cameraHost(properties: LinkProperties): String {

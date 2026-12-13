@@ -39,9 +39,17 @@ class MockR105Server(
         private set
     var captureMode: String = "image"
         private set
+    var cameraId: String = "full-rear-camera"
+        private set
     var whiteBalance: String = "auto"
         private set
     var exposureComp: Double = 0.0
+        private set
+    var lgIso: Int = 0
+        private set
+    var lgShutterSpeed: String = "0"
+        private set
+    var sleepDelaySec: Int = 300
         private set
     var batteryLevel: Float = 0.86f
     var isRecording: Boolean = false
@@ -195,10 +203,16 @@ class MockR105Server(
                 val opts = JSONObject()
                     .put("captureMode", captureMode)
                     .put("captureModeSupport", JSONArray(listOf("image", "video")))
+                    .put("_cameraId", cameraId)
                     .put("whiteBalance", whiteBalance)
                     .put("whiteBalanceSupport", JSONArray(listOf("auto", "daylight", "cloudy-daylight", "incandescent")))
                     .put("exposureCompensation", exposureComp)
                     .put("exposureProgram", 2)
+                    .put("_lgISO", lgIso)
+                    .put("_lgShutterSpeed", lgShutterSpeed)
+                    .put("remainingVideoMinutes", 48)
+                    .put("remainingSpace", 12_884_901_888L)
+                    .put("sleepDelay", sleepDelaySec)
                     .put("dateTimeZone", syncedDateTimeZone)
                 doneJson(name, JSONObject().put("options", opts))
             }
@@ -206,10 +220,15 @@ class MockR105Server(
                 val opts = params.optJSONObject("options") ?: JSONObject()
                 if (opts.has("dateTimeZone")) syncedDateTimeZone = opts.optString("dateTimeZone")
                 if (opts.has("captureMode")) captureMode = opts.optString("captureMode")
+                if (opts.has("_cameraId")) cameraId = opts.optString("_cameraId")
                 if (opts.has("whiteBalance")) whiteBalance = opts.optString("whiteBalance")
                 if (opts.has("exposureCompensation")) exposureComp = opts.optDouble("exposureCompensation", exposureComp)
+                if (opts.has("_lgISO")) lgIso = opts.optInt("_lgISO", lgIso)
+                if (opts.has("_lgShutterSpeed")) lgShutterSpeed = opts.optString("_lgShutterSpeed", lgShutterSpeed)
+                if (opts.has("sleepDelay")) sleepDelaySec = opts.optInt("sleepDelay", sleepDelaySec)
                 doneJson(name, JSONObject())
             }
+            "camera._startPreview", "camera._stopPreview" -> doneJson(name, JSONObject())
             "camera.takePicture" -> {
                 if (captureMode != "image") {
                     return@handleCommand errorJson(name, "disabledCommand", "parameter is currently disabled")

@@ -1,6 +1,5 @@
 package com.r105opencompanion.app.ui
 
-import android.content.IntentSender
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -19,10 +18,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoFixHigh
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CameraAlt
-import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.PhotoLibrary
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -48,12 +48,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.r105opencompanion.app.link.CameraController
+import com.r105opencompanion.app.link.CompanionUiState
 import com.r105opencompanion.app.link.ConnectionStatus
 
 @Composable
 fun AppRoot(
     controller: CameraController,
-    onRequestCompanionPair: ((IntentSender) -> Unit) -> Unit,
+    onRequestCompanionPair: () -> Unit,
+    onPickSafFolder: () -> Unit,
+    onPickMediaFiles: () -> Unit,
+    onPick360VideoForReframe: () -> Unit,
     onOpenBatterySettings: () -> Unit,
     onOpenAppSettings: () -> Unit,
     onCopyDiagnostics: (String) -> Unit,
@@ -86,7 +90,7 @@ fun AppRoot(
                             selected = tab == 0,
                             onClick = { tab = 0 },
                             icon = { Icon(Icons.Filled.CameraAlt, contentDescription = "遙控") },
-                            label = { Text("遙控") },
+                            label = { Text("遙控", fontSize = 11.sp) },
                             colors = itemColors,
                         )
                         NavigationBarItem(
@@ -96,21 +100,34 @@ fun AppRoot(
                                 if (ui.status == ConnectionStatus.CONNECTED) controller.refreshFiles()
                             },
                             icon = { Icon(Icons.Filled.PhotoLibrary, contentDescription = "相簿") },
-                            label = { Text("相簿 (${ui.files.size})") },
+                            label = { Text("相簿", fontSize = 11.sp) },
                             colors = itemColors,
                         )
                         NavigationBarItem(
                             selected = tab == 2,
-                            onClick = { tab = 2 },
-                            icon = { Icon(Icons.Filled.MenuBook, contentDescription = "手冊") },
-                            label = { Text("手冊") },
+                            onClick = {
+                                tab = 2
+                                controller.refreshDeviceHealth()
+                            },
+                            icon = { Icon(Icons.Filled.AutoFixHigh, contentDescription = "縫合") },
+                            label = { Text("縫合", fontSize = 11.sp) },
                             colors = itemColors,
                         )
                         NavigationBarItem(
                             selected = tab == 3,
-                            onClick = { tab = 3 },
-                            icon = { Icon(Icons.Filled.Settings, contentDescription = "設定") },
-                            label = { Text("設定") },
+                            onClick = {
+                                tab = 3
+                                controller.refreshStitchedVideos()
+                            },
+                            icon = { Icon(Icons.Filled.Movie, contentDescription = "剪輯") },
+                            label = { Text("剪輯", fontSize = 11.sp) },
+                            colors = itemColors,
+                        )
+                        NavigationBarItem(
+                            selected = tab == 4,
+                            onClick = { tab = 4 },
+                            icon = { Icon(Icons.Filled.Build, contentDescription = "工具") },
+                            label = { Text("工具", fontSize = 11.sp) },
                             colors = itemColors,
                         )
                     }
@@ -165,17 +182,32 @@ fun AppRoot(
                                 0 -> CaptureScreen(
                                     ui = ui,
                                     controller = controller,
-                                    onPairClick = {
-                                        onRequestCompanionPair { /* handled in MainActivity */ }
-                                    },
+                                    onPairClick = onRequestCompanionPair,
                                 )
-                                1 -> GalleryScreen(ui = ui, controller = controller)
-                                2 -> GuideScreen(ui = ui, controller = controller, onCopyDiagnostics = onCopyDiagnostics)
-                                3 -> SettingsScreen(
+                                1 -> GalleryScreen(
+                                    ui = ui,
+                                    controller = controller,
+                                    onPickSafFolder = onPickSafFolder,
+                                    onPickMediaFiles = onPickMediaFiles,
+                                    onGoToStitch = { tab = 2 },
+                                    onGoToReframe = { tab = 3 },
+                                )
+                                2 -> StitchScreen(
+                                    ui = ui,
+                                    controller = controller,
+                                    onPickMediaFiles = onPickMediaFiles,
+                                )
+                                3 -> ReframeScreen(
+                                    ui = ui,
+                                    controller = controller,
+                                    onPick360Video = onPick360VideoForReframe,
+                                )
+                                4 -> ToolsScreen(
                                     ui = ui,
                                     controller = controller,
                                     onOpenBatterySettings = onOpenBatterySettings,
                                     onOpenAppSettings = onOpenAppSettings,
+                                    onCopyDiagnostics = onCopyDiagnostics,
                                 )
                             }
                         }
@@ -212,7 +244,7 @@ fun AppRoot(
 
 @Composable
 private fun TopStatusBar(
-    ui: com.r105opencompanion.app.link.CompanionUiState,
+    ui: CompanionUiState,
     onDisconnect: () -> Unit,
 ) {
     Surface(color = R105Colors.Surface, modifier = Modifier.fillMaxWidth()) {
@@ -237,13 +269,14 @@ private fun TopStatusBar(
                     overflow = TextOverflow.Ellipsis,
                 )
                 val statusLabel = when (ui.status) {
-                    ConnectionStatus.DISCONNECTED -> "未連線 · 開機後快節奏雙按「電源+快門」開 Wi-Fi"
+                    ConnectionStatus.DISCONNECTED -> "未連線 · 開機後像滑鼠雙擊「電源+快門」開 Wi-Fi"
                     ConnectionStatus.CONNECTING -> "連線中…"
                     ConnectionStatus.ERROR -> "連線失敗"
                     ConnectionStatus.CONNECTED -> {
                         val bat = ui.state.batteryLevel?.let { "${(it * 100).toInt()}%" } ?: "--"
+                        val remMin = if (ui.options.remainingVideoMinutes >= 0) " · SD ${ui.options.remainingVideoMinutes}m" else ""
                         val rec = if (ui.state.isRecording) "● 錄影 ${ui.state.recordedTimeSec}s" else "待命"
-                        "電量 $bat · $rec · 看門狗 ${ui.watchdogLimitSec / 60}m"
+                        "電量 $bat$remMin · $rec · 看門狗 ${ui.watchdogLimitSec / 60}m"
                     }
                 }
                 Text(

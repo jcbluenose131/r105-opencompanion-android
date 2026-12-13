@@ -2,17 +2,28 @@ package com.r105opencompanion.app.link
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Bitmap
 import android.location.Location
 import android.location.LocationManager
 import android.net.Network
+import android.net.Uri
 import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.view.Surface
 import androidx.core.content.ContextCompat
 import com.r105opencompanion.app.EventLog
 import com.r105opencompanion.app.media.Jpeg360
+import com.r105opencompanion.app.media.LocalMediaItem
+import com.r105opencompanion.app.media.MediaPipelineManager
 import com.r105opencompanion.app.media.MediaSaver
+import com.r105opencompanion.app.media.MediaSyncState
+import com.r105opencompanion.app.media.liveview.UdpLiveViewEngine
+import com.r105opencompanion.app.media.reframe.EasingMode
+import com.r105opencompanion.app.media.reframe.ReframeAspect
+import com.r105opencompanion.app.media.reframe.ReframeKeyframe
+import com.r105opencompanion.app.media.stitch.CalibrationProfile
 import com.r105opencompanion.app.osc.CameraFile
 import com.r105opencompanion.app.osc.CameraInfo
 import com.r105opencompanion.app.osc.CameraOptionsSnapshot
@@ -32,6 +43,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.json.JSONObject
+import java.io.File
+import java.util.Locale
 
 enum class ConnectionStatus { DISCONNECTED, CONNECTING, CONNECTED, ERROR }
 
@@ -60,6 +73,36 @@ data class CompanionUiState(
     val lastSavedUri: String? = null,
     val viewerPhotoBytes: ByteArray? = null,
     val viewerPhotoFile: CameraFile? = null,
+    // Phase 2: Local/OTG SAF index & GPU Stitch Queue + Calibration
+    val calibration: CalibrationProfile = CalibrationProfile(),
+    val seamPreviewBitmap: Bitmap? = null,
+    val localMedia: List<LocalMediaItem> = emptyList(),
+    val savedSafTreeUri: String? = null,
+    val freeSpaceGb: Double = 0.0,
+    val deviceBatteryPct: Int = 100,
+    val deviceCharging: Boolean = false,
+    val deviceThermalOk: Boolean = true,
+    val stitchOnlyWhenCharging: Boolean = false,
+    val stitchDownmixStereo: Boolean = false,
+    val stitchQueueRunning: Boolean = false,
+    val stitchStatusText: String = "",
+    // Phase 3: UDP 1234 Real-Time Live View
+    val useUdpLiveView: Boolean = true,
+    val isUdpLiveActive: Boolean = false,
+    // Phase 4: 360 Reframe Editor
+    val reframeSourceUri: String? = null,
+    val reframeSourceName: String = "",
+    val availableStitchedVideos: List<Pair<String, String>> = emptyList(),
+    val reframeKeyframes: List<ReframeKeyframe> = listOf(
+        ReframeKeyframe(0L, 0f, 0f, 0f, 90f, false),
+        ReframeKeyframe(4000L, 90f, 0f, 0f, 90f, false),
+    ),
+    val reframeAspect: ReframeAspect = ReframeAspect.PORTRAIT_9_16,
+    val reframeEasing: EasingMode = EasingMode.EASE_IN_OUT,
+    val reframeExporting: Boolean = false,
+    val reframeProgress: Float = 0f,
+    val lastReframeUri: String? = null,
+    val lastReframeName: String = "",
     val bannerMessage: String? = null,
     val lastError: String? = null,
 )
@@ -68,6 +111,8 @@ class CameraController(private val appContext: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val prefs = appContext.getSharedPreferences("r105_settings", Context.MODE_PRIVATE)
     private val cameraNetwork = CameraNetwork(appContext)
+    private val mediaPipeline = MediaPipelineManager(appContext, scope)
+    private val udpLiveView = UdpLiveViewEngine()
 
     private var client: R105OscClient? = null
     private var mockServer: MockR105Server? = null
@@ -77,17 +122,35 @@ class CameraController(private val appContext: Context) {
     private var watchdogBusy = false
 
     private val _ui = MutableStateFlow(
-        CompanionUiState(
-            ssid = prefs.getString(PREF_SSID, "").orEmpty(),
-            passphrase = prefs.getString(PREF_PASS, "").orEmpty(),
-            watchdogEnabled = prefs.getBoolean(PREF_WATCHDOG_EN, true),
-            watchdogLimitSec = prefs.getInt(PREF_WATCHDOG_SEC, R105Protocol.DEFAULT_WATCHDOG_SEC),
-            attachPhoneGps = prefs.getBoolean(PREF_GPS, true),
-            volumeShutterEnabled = prefs.getBoolean(PREF_VOL_SHUTTER, true),
-            showSeamGuide = prefs.getBoolean(PREF_SEAM_GUIDE, false),
-        )
+        run {
+            val savedSsid = prefs.getString(PREF_SSID, "").orEmpty()
+            val health = mediaPipeline.readDeviceHealth()
+            CompanionUiState(
+                ssid = savedSsid,
+                passphrase = prefs.getString(PREF_PASS, "").orEmpty(),
+                watchdogEnabled = prefs.getBoolean(PREF_WATCHDOG_EN, true),
+                watchdogLimitSec = prefs.getInt(PREF_WATCHDOG_SEC, R105Protocol.DEFAULT_WATCHDOG_SEC),
+                attachPhoneGps = prefs.getBoolean(PREF_GPS, true),
+                volumeShutterEnabled = prefs.getBoolean(PREF_VOL_SHUTTER, true),
+                showSeamGuide = prefs.getBoolean(PREF_SEAM_GUIDE, false),
+                calibration = mediaPipeline.calibrationStore.load(savedSsid),
+                localMedia = mediaPipeline.indexStore.loadSnapshot(),
+                savedSafTreeUri = mediaPipeline.indexStore.savedTreeUri,
+                freeSpaceGb = health.freeSpaceGb,
+                deviceBatteryPct = health.batteryPct,
+                deviceCharging = health.isCharging,
+                deviceThermalOk = health.thermalOk,
+                stitchOnlyWhenCharging = prefs.getBoolean(PREF_STITCH_CHARGING, false),
+                stitchDownmixStereo = prefs.getBoolean(PREF_STITCH_STEREO, false),
+                useUdpLiveView = prefs.getBoolean(PREF_USE_UDP_LIVE, true),
+            )
+        }
     )
     val ui: StateFlow<CompanionUiState> = _ui.asStateFlow()
+
+    init {
+        refreshStitchedVideos()
+    }
 
     fun updateWifiCredentials(ssid: String, passphrase: String) {
         prefs.edit().putString(PREF_SSID, ssid).putString(PREF_PASS, passphrase).apply()
@@ -206,11 +269,12 @@ class CameraController(private val appContext: Context) {
                     state = st,
                     files = files,
                     watchdogRotations = 0,
+                    calibration = mediaPipeline.calibrationStore.load(curSsidOrModel(info)),
                     bannerMessage = if (mock) "Mock 模擬模式已連線（真實 OSC Socket + 360° 檢視器測試）" else "已連線至 ${info.model}（已同步時區）",
                     lastError = null,
                 )
             }
-            vibratePulse(short = true)
+            vibrateCode(2, short = true)
             updateNotification(info.model, st)
             startPollingLoop()
         } catch (e: Exception) {
@@ -231,6 +295,7 @@ class CameraController(private val appContext: Context) {
         pollJob?.cancel()
         pollJob = null
         stopLivePreview()
+        stopUdpLiveView()
         val oldClient = client
         val oldSid = sessionId
         client = null
@@ -258,6 +323,7 @@ class CameraController(private val appContext: Context) {
         pollJob?.cancel()
         pollJob = null
         stopLivePreview()
+        stopUdpLiveView()
         CameraLinkService.stop(appContext)
         _ui.update {
             it.copy(
@@ -287,7 +353,7 @@ class CameraController(private val appContext: Context) {
                     watchdogBusy = true
                     EventLog.log("安全保護：電量過低 (${((st.batteryLevel ?: 0f) * 100).toInt()}%)，自動安全停錄！")
                     runCatching { osc.stopCapture(sessionId) }
-                    vibratePulse(short = false)
+                    vibrateCode(3, short = false)
                     _ui.update { it.copy(bannerMessage = "⚠️ 電量低於 7%，已自動安全停止錄影並封裝 MP4") }
                     refreshFiles()
                     watchdogBusy = false
@@ -351,9 +417,10 @@ class CameraController(private val appContext: Context) {
                 } else {
                     // Crucial safety: stop live preview AND switch LG-R105 captureMode to video first
                     stopLivePreview()
+                    stopUdpLiveView()
                     ensureCaptureMode(osc, "video")
                     osc.startCapture(sessionId)
-                    vibratePulse(short = true)
+                    vibrateCode(2, short = true)
                     EventLog.log("開始錄影（已切換至 video 模式並自動關閉即時預覽）")
                     val freshState = runCatching { osc.getState() }.getOrDefault(_ui.value.state.copy(captureStatus = "shooting"))
                     _ui.update { it.copy(state = freshState, bannerMessage = "● 錄影中（可安心鎖屏，手機不休眠）") }
@@ -431,6 +498,407 @@ class CameraController(private val appContext: Context) {
                     _ui.update { it.copy(options = opts) }
                 }
         }
+    }
+
+    fun toggleLensMode() {
+        val osc = client ?: return
+        val nextId = if (_ui.value.options.is360Mode) "half-rear-camera" else "full-rear-camera"
+        scope.launch {
+            runCatching { osc.setOptions(JSONObject().put("_cameraId", nextId), sessionId) }
+                .onSuccess {
+                    val opts = runCatching { osc.getOptions(sessionId) }.getOrNull() ?: _ui.value.options.copy(cameraId = nextId)
+                    _ui.update { it.copy(options = opts, bannerMessage = if (opts.is360Mode) "已切換 360° 雙鏡頭全景" else "已切換 180° 廣角單鏡頭") }
+                }
+                .onFailure { e -> _ui.update { it.copy(lastError = "切換鏡頭模式失敗：${e.message}") } }
+        }
+    }
+
+    fun setManualExposure(iso: Int, shutter: String, wb: String, ev: Double) {
+        val osc = client ?: return
+        scope.launch {
+            val manual = iso > 0 || (shutter != "0" && shutter.isNotBlank())
+            val body = JSONObject()
+                .put("exposureProgram", if (manual) 1 else 2)
+                .put("_lgISO", iso)
+                .put("_lgShutterSpeed", shutter)
+                .put("whiteBalance", wb)
+                .put("exposureCompensation", ev)
+            runCatching { osc.setOptions(body, sessionId) }
+                .onSuccess {
+                    val opts = osc.getOptions(sessionId)
+                    _ui.update { it.copy(options = opts, bannerMessage = if (manual) "已套用手動曝光 ISO=$iso 快門=$shutter" else "已恢復自動曝光 (Auto)") }
+                }
+                .onFailure { e -> _ui.update { it.copy(lastError = "設定曝光失敗：${e.message}") } }
+        }
+    }
+
+    fun setSleepDelay(seconds: Int) {
+        val osc = client ?: return
+        scope.launch {
+            runCatching { osc.setOptions(JSONObject().put("sleepDelay", seconds), sessionId) }
+                .onSuccess {
+                    val opts = osc.getOptions(sessionId)
+                    _ui.update { it.copy(options = opts, bannerMessage = if (seconds == 0) "已設為禁止自動休眠" else "相機休眠時間已設為 ${seconds} 秒") }
+                }
+                .onFailure { e -> _ui.update { it.copy(lastError = "設定休眠時間失敗：${e.message}") } }
+        }
+    }
+
+    fun syncClockNow() {
+        val osc = client ?: return
+        scope.launch {
+            runCatching { osc.syncDateTimeZone(sessionId) }
+                .onSuccess {
+                    val opts = runCatching { osc.getOptions(sessionId) }.getOrDefault(_ui.value.options)
+                    _ui.update { it.copy(options = opts, bannerMessage = "⏱ 已同步手機精確時區到 LG-R105") }
+                }
+                .onFailure { e -> _ui.update { it.copy(lastError = "校正時間失敗：${e.message}") } }
+        }
+    }
+
+    fun startOfflineLongRecord() {
+        val osc = client ?: return
+        scope.launch {
+            _ui.update { it.copy(isBusy = true, busyText = "啟動脫機長錄防護…", lastError = null) }
+            try {
+                stopLivePreview()
+                stopUdpLiveView()
+                ensureCaptureMode(osc, "video")
+                osc.startCapture(sessionId)
+                vibrateCode(3, short = false)
+                val freshState = runCatching { osc.getState() }.getOrDefault(_ui.value.state.copy(captureStatus = "shooting"))
+                EventLog.log("🔥 已啟動「脫機盲錄」：可斷開 Wi-Fi 獨立長錄")
+                _ui.update {
+                    it.copy(
+                        state = freshState,
+                        bannerMessage = "🔥 已啟動「脫機盲錄」！現在可安心關閉手機 Wi-Fi 讓 R105 獨立錄影；結束時重連按停止即可。",
+                    )
+                }
+                updateNotification(_ui.value.info.model, freshState)
+            } catch (e: Exception) {
+                _ui.update { it.copy(lastError = "脫機盲錄啟動失敗：${e.message}") }
+            } finally {
+                _ui.update { it.copy(isBusy = false, busyText = "") }
+            }
+        }
+    }
+
+    // --- Phase 3: Real-Time UDP 1234 Live View ---
+
+    fun setUseUdpLiveView(enabled: Boolean) {
+        prefs.edit().putBoolean(PREF_USE_UDP_LIVE, enabled).apply()
+        if (!enabled) stopUdpLiveView()
+        _ui.update { it.copy(useUdpLiveView = enabled) }
+    }
+
+    fun startUdpLiveView(surface: Surface) {
+        val osc = client ?: return
+        if (_ui.value.status != ConnectionStatus.CONNECTED) return
+        if (_ui.value.state.isRecording) return
+        if (_ui.value.isMockMode) {
+            if (!_ui.value.isLivePreviewActive) toggleLivePreview()
+            return
+        }
+        stopLivePreview()
+        _ui.update { it.copy(isUdpLiveActive = true) }
+        scope.launch {
+            runCatching { osc.startPreviewUdp(sessionId) }
+                .onSuccess {
+                    udpLiveView.start(
+                        scope = scope,
+                        outputSurface = surface,
+                        network = cameraNetwork.activeNetwork,
+                        onTimeoutRestart = {
+                            scope.launch {
+                                osc.stopPreviewUdp(sessionId)
+                                delay(250L)
+                                runCatching { osc.startPreviewUdp(sessionId) }
+                            }
+                        },
+                        onError = {
+                            _ui.update { it.copy(isUdpLiveActive = false) }
+                            if (!_ui.value.isLivePreviewActive) toggleLivePreview()
+                        },
+                    )
+                }
+                .onFailure { e ->
+                    EventLog.log("UDP 1234 _startPreview 失敗，自動退回 HTTP MJPEG: ${e.message}")
+                    _ui.update { it.copy(isUdpLiveActive = false) }
+                    toggleLivePreview()
+                }
+        }
+    }
+
+    fun stopUdpLiveView() {
+        udpLiveView.stop()
+        if (_ui.value.isUdpLiveActive) {
+            val osc = client
+            val sid = sessionId
+            if (osc != null) {
+                scope.launch { osc.stopPreviewUdp(sid) }
+            }
+            _ui.update { it.copy(isUdpLiveActive = false) }
+        }
+    }
+
+    // --- Phase 2: Dual-Channel Gallery (Wi-Fi + OTG SAF) & GPU Stitching ---
+
+    fun downloadCameraVideoToQueue(file: CameraFile) {
+        val osc = client ?: return
+        scope.launch(Dispatchers.IO) {
+            _ui.update { it.copy(isBusy = true, busyText = "正在經 Wi-Fi 下載 ${file.name} 至縫合佇列…") }
+            try {
+                val dir = File(appContext.filesDir, "raw_imports").apply { mkdirs() }
+                val dest = File(dir, file.name)
+                osc.downloadFileToFile(file.fileUri, dest)
+                val updated = mediaPipeline.registerLocalFile(_ui.value.localMedia, dest, file.kind)
+                _ui.update {
+                    it.copy(
+                        localMedia = updated,
+                        bannerMessage = "✅ 已下載 ${file.name}（${"%.1f".format(dest.length() / (1024.0 * 1024.0))} MB），請切換至「縫合」分頁開始 GPU 360° 轉檔",
+                    )
+                }
+            } catch (e: Exception) {
+                _ui.update { it.copy(lastError = "Wi-Fi 下載影片失敗：${e.message}") }
+            } finally {
+                _ui.update { it.copy(isBusy = false, busyText = "") }
+            }
+        }
+    }
+
+    fun scanSafTree(treeUri: Uri) {
+        scope.launch(Dispatchers.IO) {
+            _ui.update { it.copy(isBusy = true, busyText = "正在掃描 OTG 讀卡機 / SAF 資料夾…") }
+            val items = mediaPipeline.scanSafTree(treeUri)
+            val health = mediaPipeline.readDeviceHealth()
+            _ui.update {
+                it.copy(
+                    isBusy = false,
+                    busyText = "",
+                    localMedia = items,
+                    savedSafTreeUri = treeUri.toString(),
+                    freeSpaceGb = health.freeSpaceGb,
+                    deviceBatteryPct = health.batteryPct,
+                    deviceCharging = health.isCharging,
+                    deviceThermalOk = health.thermalOk,
+                    bannerMessage = "📂 已掃描 ${items.size} 筆本機 / OTG 影音檔",
+                )
+            }
+        }
+    }
+
+    fun rescanSavedSafTree() {
+        val saved = _ui.value.savedSafTreeUri?.let { runCatching { Uri.parse(it) }.getOrNull() } ?: return
+        scanSafTree(saved)
+    }
+
+    fun importLocalUris(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        scope.launch(Dispatchers.IO) {
+            val updated = mediaPipeline.addImportedUris(_ui.value.localMedia, uris)
+            val health = mediaPipeline.readDeviceHealth()
+            _ui.update {
+                it.copy(
+                    localMedia = updated,
+                    freeSpaceGb = health.freeSpaceGb,
+                    deviceBatteryPct = health.batteryPct,
+                    deviceCharging = health.isCharging,
+                    deviceThermalOk = health.thermalOk,
+                    bannerMessage = "✅ 已匯入 ${uris.size} 筆本機影片／照片至待縫合清單",
+                )
+            }
+        }
+    }
+
+    fun enqueueForStitch(item: LocalMediaItem) {
+        mediaPipeline.indexStore.setState(item.fingerprint, MediaSyncState.QUEUED)
+        val updated = _ui.value.localMedia.map {
+            if (it.id == item.id) it.copy(state = MediaSyncState.QUEUED, errorText = null) else it
+        }
+        mediaPipeline.indexStore.saveSnapshot(updated)
+        _ui.update { it.copy(localMedia = updated, bannerMessage = "已加入 GPU 縫合佇列：${item.name}") }
+    }
+
+    fun setStitchOnlyWhenCharging(enabled: Boolean) {
+        prefs.edit().putBoolean(PREF_STITCH_CHARGING, enabled).apply()
+        _ui.update { it.copy(stitchOnlyWhenCharging = enabled) }
+    }
+
+    fun setStitchDownmixStereo(downmix: Boolean) {
+        prefs.edit().putBoolean(PREF_STITCH_STEREO, downmix).apply()
+        _ui.update { it.copy(stitchDownmixStereo = downmix) }
+    }
+
+    fun updateCalibration(transform: (CalibrationProfile) -> CalibrationProfile) {
+        val next = transform(_ui.value.calibration)
+        mediaPipeline.calibrationStore.save(next)
+        _ui.update { it.copy(calibration = next) }
+    }
+
+    fun resetCalibration() {
+        val reset = CalibrationProfile(ssidKey = _ui.value.calibration.ssidKey)
+        mediaPipeline.calibrationStore.save(reset)
+        _ui.update { it.copy(calibration = reset, bannerMessage = "已重置為 R105 預設雙魚眼校正參數 (FOV 192°)") }
+    }
+
+    fun generateSeamPreview(sourceUriString: String? = null) {
+        val targetUriStr = sourceUriString
+            ?: _ui.value.localMedia.firstOrNull { it.kind == FileKind.VIDEO }?.uriString
+        if (targetUriStr.isNullOrBlank()) {
+            _ui.update { it.copy(lastError = "請先在「相簿 → 本機/OTG」匯入至少一支雙魚眼 MP4") }
+            return
+        }
+        scope.launch {
+            _ui.update { it.copy(isBusy = true, busyText = "正在渲染 200% 接縫放大預覽…", lastError = null) }
+            try {
+                val bmp = mediaPipeline.renderSeamPreview(Uri.parse(targetUriStr), _ui.value.calibration)
+                _ui.update { it.copy(seamPreviewBitmap = bmp, bannerMessage = "🔍 已更新 200% 接縫放大預覽") }
+            } catch (e: Exception) {
+                _ui.update { it.copy(lastError = "預覽渲染失敗：${e.message}") }
+            } finally {
+                _ui.update { it.copy(isBusy = false, busyText = "") }
+            }
+        }
+    }
+
+    fun refreshDeviceHealth() {
+        val health = mediaPipeline.readDeviceHealth()
+        _ui.update {
+            it.copy(
+                freeSpaceGb = health.freeSpaceGb,
+                deviceBatteryPct = health.batteryPct,
+                deviceCharging = health.isCharging,
+                deviceThermalOk = health.thermalOk,
+            )
+        }
+    }
+
+    fun startStitchQueue() {
+        refreshDeviceHealth()
+        val locIso = if (_ui.value.attachPhoneGps) readIso6709LocationOrNull() else null
+        mediaPipeline.startStitchQueue(
+            itemsProvider = { _ui.value.localMedia },
+            profile = _ui.value.calibration,
+            onlyWhenCharging = _ui.value.stitchOnlyWhenCharging,
+            downmixToStereo = _ui.value.stitchDownmixStereo,
+            iso6709Location = locIso,
+            onItemsUpdated = { list -> _ui.update { it.copy(localMedia = list) } },
+            onStatus = { running, text, banner, err ->
+                _ui.update {
+                    it.copy(
+                        stitchQueueRunning = running,
+                        stitchStatusText = text,
+                        bannerMessage = banner ?: it.bannerMessage,
+                        lastError = err ?: it.lastError,
+                    )
+                }
+                refreshDeviceHealth()
+            },
+            onStitchedPublished = { uri, name ->
+                refreshStitchedVideos()
+                _ui.update {
+                    it.copy(
+                        reframeSourceUri = uri.toString(),
+                        reframeSourceName = name,
+                        lastSavedUri = uri.toString(),
+                        bannerMessage = "✅ GPU 360° 縫合完成：$name（含 Spatial Media V2，已自動載入「剪輯」分頁）",
+                    )
+                }
+            },
+        )
+    }
+
+    fun pauseStitchQueue() {
+        mediaPipeline.pauseStitchQueue {
+            _ui.update { it.copy(stitchQueueRunning = false, stitchStatusText = "已安全暫停佇列") }
+        }
+    }
+
+    // --- Phase 4: 360 Reframe Editor ---
+
+    fun refreshStitchedVideos() {
+        scope.launch(Dispatchers.IO) {
+            val found = mediaPipeline.discoverStitchedR105Videos().map { it.first.toString() to it.second }
+            _ui.update { cur ->
+                val pickedUri = cur.reframeSourceUri ?: found.firstOrNull()?.first
+                val pickedName = if (cur.reframeSourceName.isNotBlank()) cur.reframeSourceName else found.firstOrNull()?.second.orEmpty()
+                cur.copy(
+                    availableStitchedVideos = found,
+                    reframeSourceUri = pickedUri,
+                    reframeSourceName = pickedName,
+                )
+            }
+        }
+    }
+
+    fun setReframeSource(uri: Uri, displayName: String) {
+        _ui.update {
+            it.copy(
+                reframeSourceUri = uri.toString(),
+                reframeSourceName = displayName,
+                bannerMessage = "已載入 360° 來源：$displayName",
+            )
+        }
+    }
+
+    fun setReframeAspect(aspect: ReframeAspect) {
+        _ui.update { it.copy(reframeAspect = aspect) }
+    }
+
+    fun setReframeEasing(easing: EasingMode) {
+        _ui.update { it.copy(reframeEasing = easing) }
+    }
+
+    fun addOrUpdateKeyframe(kf: ReframeKeyframe) {
+        val next = (_ui.value.reframeKeyframes.filterNot { it.timeMs == kf.timeMs } + kf).sortedBy { it.timeMs }
+        _ui.update { it.copy(reframeKeyframes = next) }
+    }
+
+    fun removeKeyframe(timeMs: Long) {
+        if (_ui.value.reframeKeyframes.size <= 1) return
+        _ui.update { it.copy(reframeKeyframes = it.reframeKeyframes.filterNot { k -> k.timeMs == timeMs }) }
+    }
+
+    fun exportReframeVideo() {
+        val uriStr = _ui.value.reframeSourceUri ?: run {
+            _ui.update { it.copy(lastError = "請先選擇已縫合的 360° 影片") }
+            return
+        }
+        val name = _ui.value.reframeSourceName.ifBlank { "r105_360.mp4" }
+        _ui.update { it.copy(reframeExporting = true, reframeProgress = 0f, lastError = null) }
+        mediaPipeline.exportReframe(
+            sourceUri = Uri.parse(uriStr),
+            sourceName = name,
+            aspect = _ui.value.reframeAspect,
+            keyframes = _ui.value.reframeKeyframes,
+            easing = _ui.value.reframeEasing,
+            onProgress = { frac -> _ui.update { it.copy(reframeProgress = frac) } },
+            onDone = { outUri, outName ->
+                _ui.update {
+                    it.copy(
+                        reframeExporting = false,
+                        reframeProgress = 1f,
+                        lastReframeUri = outUri.toString(),
+                        lastReframeName = outName,
+                        bannerMessage = "🎬 已匯出社群短片 $outName（Stereo 48kHz AAC，存於 Movies/R105_Reframe）",
+                    )
+                }
+            },
+            onError = { msg ->
+                _ui.update { it.copy(reframeExporting = false, lastError = "Reframe 匯出失敗：$msg") }
+            },
+        )
+    }
+
+    private fun curSsidOrModel(info: CameraInfo): String =
+        _ui.value.ssid.ifBlank { info.serialNumber.ifBlank { info.model } }
+
+    @SuppressLint("MissingPermission")
+    private fun readIso6709LocationOrNull(): String? {
+        val loc = readLastLocationOrNull() ?: return null
+        val lat = String.format(Locale.US, "%+08.4f", loc.latitude)
+        val lon = String.format(Locale.US, "%+09.4f", loc.longitude)
+        return "$lat$lon/"
     }
 
     fun refreshFiles() {
@@ -536,25 +1004,36 @@ class CameraController(private val appContext: Context) {
     private fun updateNotification(model: String, st: CameraState) {
         if (_ui.value.status != ConnectionStatus.CONNECTED) return
         val batStr = st.batteryLevel?.let { "${(it * 100).toInt()}%" } ?: "--"
+        val remMin = _ui.value.options.remainingVideoMinutes
+        val sdStr = if (remMin >= 0) " | SD 剩 ${remMin} 分" else ""
         val modeStr = if (st.isRecording) "● 錄影中 ${st.recordedTimeSec}s" else "待命中"
         CameraLinkService.update(
             context = appContext,
             title = "$model · $modeStr",
-            subtitle = "電量 $batStr | 20分防斷錄保護已啟用",
+            subtitle = "電量 $batStr$sdStr | 20分防斷錄保護已啟用",
             isRecording = st.isRecording,
         )
     }
 
     @Suppress("DEPRECATION")
-    private fun vibratePulse(short: Boolean) {
+    private fun vibratePulse(short: Boolean) = vibrateCode(1, short)
+
+    @Suppress("DEPRECATION")
+    private fun vibrateCode(count: Int, short: Boolean) {
         runCatching {
             val vib = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 appContext.getSystemService(VibratorManager::class.java)?.defaultVibrator
             } else {
                 appContext.getSystemService(Vibrator::class.java)
             } ?: return
-            val ms = if (short) 45L else 120L
-            vib.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE))
+            val pulseMs = if (short) 45L else 130L
+            if (count <= 1) {
+                vib.vibrate(VibrationEffect.createOneShot(pulseMs, VibrationEffect.DEFAULT_AMPLITUDE))
+            } else {
+                val timings = LongArray(count * 2) { idx -> if (idx == 0) 0L else if (idx % 2 == 1) pulseMs else 75L }
+                val amps = IntArray(count * 2) { idx -> if (idx % 2 == 1) VibrationEffect.DEFAULT_AMPLITUDE else 0 }
+                vib.vibrate(VibrationEffect.createWaveform(timings, amps, -1))
+            }
         }
     }
 
@@ -566,5 +1045,8 @@ class CameraController(private val appContext: Context) {
         const val PREF_GPS = "attach_gps"
         const val PREF_VOL_SHUTTER = "vol_shutter"
         const val PREF_SEAM_GUIDE = "seam_guide"
+        const val PREF_STITCH_CHARGING = "stitch_charging"
+        const val PREF_STITCH_STEREO = "stitch_stereo"
+        const val PREF_USE_UDP_LIVE = "use_udp_live"
     }
 }

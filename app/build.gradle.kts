@@ -18,8 +18,8 @@ android {
         applicationId = "com.r105opencompanion.app"
         minSdk = 29
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.0.1"
+        versionCode = 3
+        versionName = "2.0.0"
 
         ndk {
             abiFilters += "arm64-v8a"
@@ -78,6 +78,7 @@ dependencies {
     implementation(libs.core.ktx)
     implementation(libs.coroutines.android)
     implementation(libs.exifinterface)
+    implementation(libs.documentfile)
 
     testImplementation(libs.junit)
     testImplementation(libs.coroutines.test)

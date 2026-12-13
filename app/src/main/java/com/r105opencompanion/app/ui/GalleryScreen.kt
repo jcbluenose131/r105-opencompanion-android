@@ -1,5 +1,6 @@
 package com.r105opencompanion.app.ui
 
+import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -14,11 +15,16 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -27,47 +33,98 @@ import androidx.compose.ui.unit.sp
 import com.r105opencompanion.app.link.CameraController
 import com.r105opencompanion.app.link.CompanionUiState
 import com.r105opencompanion.app.link.ConnectionStatus
+import com.r105opencompanion.app.media.MediaSyncState
 import com.r105opencompanion.app.osc.FileKind
+import com.r105opencompanion.app.osc.R105Protocol
 
 @Composable
-fun GalleryScreen(ui: CompanionUiState, controller: CameraController) {
+fun GalleryScreen(
+    ui: CompanionUiState,
+    controller: CameraController,
+    onPickSafFolder: () -> Unit,
+    onPickMediaFiles: () -> Unit,
+    onGoToStitch: () -> Unit,
+    onGoToReframe: () -> Unit,
+) {
+    var channelTab by remember { mutableIntStateOf(if (ui.localMedia.isNotEmpty() && ui.status != ConnectionStatus.CONNECTED) 1 else 0) }
+
     Column(modifier = Modifier.fillMaxSize().padding(14.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("相機記憶卡相簿 (${ui.files.size})", color = R105Colors.Text, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-            if (ui.status == ConnectionStatus.CONNECTED) {
-                OutlinedButton(onClick = { controller.refreshFiles() }) {
-                    Text("重新整理")
-                }
+        // Segmented dual-channel switcher
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(
+                selected = channelTab == 0,
+                onClick = { channelTab = 0 },
+                label = { Text("相機記憶卡 (Wi-Fi · ${ui.files.size})", fontSize = 12.sp) },
+                modifier = Modifier.weight(1f),
+            )
+            FilterChip(
+                selected = channelTab == 1,
+                onClick = { channelTab = 1 },
+                label = { Text("本機 / OTG 讀卡機 (${ui.localMedia.size})", fontSize = 12.sp) },
+                modifier = Modifier.weight(1f),
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+
+        if (channelTab == 0) {
+            WifiCameraGallery(ui = ui, controller = controller, onGoToStitch = onGoToStitch)
+        } else {
+            LocalSafGallery(
+                ui = ui,
+                controller = controller,
+                onPickSafFolder = onPickSafFolder,
+                onPickMediaFiles = onPickMediaFiles,
+                onGoToStitch = onGoToStitch,
+                onGoToReframe = onGoToReframe,
+            )
+        }
+    }
+}
+
+@Composable
+private fun WifiCameraGallery(
+    ui: CompanionUiState,
+    controller: CameraController,
+    onGoToStitch: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("相機記憶卡 (Wi-Fi)", color = R105Colors.Text, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+        if (ui.status == ConnectionStatus.CONNECTED) {
+            OutlinedButton(onClick = { controller.refreshFiles() }) {
+                Text("重新整理")
             }
         }
-        Spacer(Modifier.height(10.dp))
+    }
+    Spacer(Modifier.height(8.dp))
 
-        if (ui.status != ConnectionStatus.CONNECTED) {
-            Text("請先連線至 LG-R105 或啟動 Mock 模式即可瀏覽相簿與 360° 全景。", color = R105Colors.TextMuted)
-            return
-        }
+    if (ui.status != ConnectionStatus.CONNECTED) {
+        Text("尚未連線至 LG-R105 Wi-Fi。若已改用 USB-C OTG 讀卡機插手機，請點上方「本機 / OTG 讀卡機」。", color = R105Colors.TextMuted)
+        return
+    }
+    if (ui.files.isEmpty()) {
+        Text("目前相機記憶卡尚無檔案，或未插入 microSD 卡。", color = R105Colors.TextMuted)
+        return
+    }
 
-        if (ui.files.isEmpty()) {
-            Text("目前相機記憶卡尚無檔案，或未插入 microSD 卡。", color = R105Colors.TextMuted)
-            return
-        }
-
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(ui.files, key = { it.fileUri }) { item ->
-                Surface(
-                    color = R105Colors.Surface,
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, R105Colors.Line),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { controller.openPhotoInViewer(item) },
-                ) {
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        items(ui.files, key = { it.fileUri }) { item ->
+            Surface(
+                color = R105Colors.Surface,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, R105Colors.Line),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        if (item.kind == FileKind.PHOTO) controller.openPhotoInViewer(item)
+                    },
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(
-                        modifier = Modifier.padding(14.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
@@ -83,9 +140,107 @@ fun GalleryScreen(ui: CompanionUiState, controller: CameraController) {
                                 Button(onClick = { controller.openPhotoInViewer(item) }) {
                                     Text("預覽")
                                 }
+                            } else {
+                                Button(onClick = {
+                                    controller.downloadCameraVideoToQueue(item)
+                                    onGoToStitch()
+                                }) {
+                                    Text("下載縫合", fontSize = 12.sp)
+                                }
                             }
                             TextButton(onClick = { controller.deleteCameraFile(item) }) {
                                 Text("刪", color = R105Colors.RecRed)
+                            }
+                        }
+                    }
+                    if (item.kind == FileKind.VIDEO && item.sizeBytes > R105Protocol.LARGE_WIFI_VIDEO_WARN_BYTES) {
+                        Text(
+                            "⚠️ 檔案超過 300 MB，Wi-Fi 傳輸較耗時耗電，建議改插 USB-C OTG 讀卡機至「本機/OTG」高速匯入",
+                            color = R105Colors.Warn,
+                            fontSize = 11.sp,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LocalSafGallery(
+    ui: CompanionUiState,
+    controller: CameraController,
+    onPickSafFolder: () -> Unit,
+    onPickMediaFiles: () -> Unit,
+    onGoToStitch: () -> Unit,
+    onGoToReframe: () -> Unit,
+) {
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(onClick = onPickSafFolder, modifier = Modifier.weight(1f)) {
+            Text("📂 選 OTG / SD 資料夾", fontSize = 12.sp)
+        }
+        OutlinedButton(onClick = onPickMediaFiles, modifier = Modifier.weight(1f)) {
+            Text("🎞 選取單檔匯入", fontSize = 12.sp)
+        }
+    }
+    if (ui.savedSafTreeUri != null) {
+        TextButton(onClick = { controller.rescanSavedSafTree() }) {
+            Text("🔄 重新掃描已授權的 OTG / 資料夾", fontSize = 12.sp)
+        }
+    }
+    Spacer(Modifier.height(6.dp))
+
+    if (ui.localMedia.isEmpty()) {
+        Text(
+            "尚未匯入雙魚眼原檔。請插上 USB-C OTG 讀卡機點擊上方「選 OTG / SD 資料夾」，或點擊「選取單檔匯入」挑選雙魚眼 MP4。",
+            color = R105Colors.TextMuted,
+            fontSize = 13.sp,
+        )
+        return
+    }
+
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        items(ui.localMedia, key = { it.id }) { item ->
+            Surface(
+                color = R105Colors.Surface,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, if (item.state == MediaSyncState.STITCHED_360) R105Colors.Good else R105Colors.Line),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(item.state.label, color = R105Colors.Accent, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                            Text(item.name, color = R105Colors.Text, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                            val mb = "%.2f MB".format(item.sizeBytes / (1024.0 * 1024.0))
+                            Text(mb, color = R105Colors.TextMuted, fontSize = 12.sp)
+                        }
+                    }
+                    if (!item.errorText.isNullOrBlank()) {
+                        Text(item.errorText, color = R105Colors.RecRed, fontSize = 11.sp)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (item.kind == FileKind.VIDEO) {
+                            OutlinedButton(onClick = {
+                                controller.generateSeamPreview(item.uriString)
+                                onGoToStitch()
+                            }) {
+                                Text("200% 接縫預覽", fontSize = 12.sp)
+                            }
+                            if (item.state != MediaSyncState.STITCHED_360) {
+                                Button(onClick = {
+                                    controller.enqueueForStitch(item)
+                                    onGoToStitch()
+                                }) {
+                                    Text("加入縫合佇列", fontSize = 12.sp)
+                                }
+                            } else if (!item.stitchedUri.isNullOrBlank()) {
+                                Button(onClick = {
+                                    controller.setReframeSource(Uri.parse(item.stitchedUri), "${item.name.substringBeforeLast('.')}_360.mp4")
+                                    onGoToReframe()
+                                }) {
+                                    Text("送去剪輯", fontSize = 12.sp)
+                                }
                             }
                         }
                     }
