@@ -21,6 +21,7 @@ data class CameraState(
     val captureStatus: String = "idle",
     val latestFileUri: String? = null,
     val recordedTimeSec: Int = 0,
+    val sessionId: String? = null,
     val rawJson: String = "",
 ) {
     val isRecording: Boolean
@@ -53,6 +54,7 @@ data class CameraOptionsSnapshot(
     val captureMode: String = "image",
     val captureModeSupport: List<String> = listOf("image", "video"),
     val cameraId: String = "full-rear-camera",
+    val cameraIdSupport: List<String> = emptyList(),
     val exposureProgram: Int = 2,
     val whiteBalance: String = "auto",
     val whiteBalanceSupport: List<String> = listOf("auto", "daylight", "cloudy-daylight", "incandescent", "fluorescent"),
@@ -68,7 +70,7 @@ data class CameraOptionsSnapshot(
     val rawJson: String = "",
 ) {
     val is360Mode: Boolean
-        get() = cameraId.startsWith("full", ignoreCase = true)
+        get() = !cameraId.startsWith("half", ignoreCase = true)
 }
 
 object R105Protocol {

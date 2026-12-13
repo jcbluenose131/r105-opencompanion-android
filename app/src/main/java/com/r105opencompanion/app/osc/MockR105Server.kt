@@ -204,6 +204,7 @@ class MockR105Server(
                     .put("captureMode", captureMode)
                     .put("captureModeSupport", JSONArray(listOf("image", "video")))
                     .put("_cameraId", cameraId)
+                    .put("_cameraIdSupport", JSONArray(listOf("full-rear-camera", "half-rear-camera")))
                     .put("whiteBalance", whiteBalance)
                     .put("whiteBalanceSupport", JSONArray(listOf("auto", "daylight", "cloudy-daylight", "incandescent")))
                     .put("exposureCompensation", exposureComp)

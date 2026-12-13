@@ -56,8 +56,8 @@ fun ToolsScreen(
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("相機時鐘、休眠與預覽模式", color = R105Colors.Text, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                 ToolSwitchRow(
-                    title = "UDP 1234 15fps 360° 即時預覽",
-                    subtitle = "優先使用相機原生理論 15fps H.264 串流並支援拖曳；不支援時自動回退 2fps JPEG",
+                    title = "嘗試 UDP 1234 15fps 串流預覽（實驗性）",
+                    subtitle = "關閉時預設採用最穩定的 HTTP 相容即時預覽；部分 R105 韌體不支援 UDP 串流",
                     checked = ui.useUdpLiveView,
                     onCheckedChange = { controller.setUseUdpLiveView(it) },
                 )

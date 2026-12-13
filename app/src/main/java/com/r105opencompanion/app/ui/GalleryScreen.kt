@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.OutlinedButton
@@ -23,6 +24,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -34,6 +36,7 @@ import com.r105opencompanion.app.link.CameraController
 import com.r105opencompanion.app.link.CompanionUiState
 import com.r105opencompanion.app.link.ConnectionStatus
 import com.r105opencompanion.app.media.MediaSyncState
+import com.r105opencompanion.app.osc.CameraFile
 import com.r105opencompanion.app.osc.FileKind
 import com.r105opencompanion.app.osc.R105Protocol
 
@@ -67,7 +70,11 @@ fun GalleryScreen(
         Spacer(Modifier.height(8.dp))
 
         if (channelTab == 0) {
-            WifiCameraGallery(ui = ui, controller = controller, onGoToStitch = onGoToStitch)
+            WifiCameraGallery(
+                ui = ui,
+                controller = controller,
+                onSwitchToOtg = { channelTab = 1 },
+            )
         } else {
             LocalSafGallery(
                 ui = ui,
@@ -85,14 +92,49 @@ fun GalleryScreen(
 private fun WifiCameraGallery(
     ui: CompanionUiState,
     controller: CameraController,
-    onGoToStitch: () -> Unit,
+    onSwitchToOtg: () -> Unit,
 ) {
+    var pendingLargeFile by remember { mutableStateOf<CameraFile?>(null) }
+
+    pendingLargeFile?.let { large ->
+        val mb = "%.0f MB".format(large.sizeBytes / (1024.0 * 1024.0))
+        AlertDialog(
+            onDismissRequest = { pendingLargeFile = null },
+            title = { Text("影片檔案較大 ($mb)") },
+            text = { Text("${large.name} 超過 300 MB，經相機 Wi-Fi 下載並自動縫合需要數分鐘且較耗電。建議改插 USB-C OTG 讀卡機匯入，速度可快數十倍。") },
+            confirmButton = {
+                Button(onClick = {
+                    pendingLargeFile = null
+                    controller.openCameraVideoWithAutoStitch(large)
+                }) {
+                    Text("仍以 Wi-Fi 下載並自動縫合")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    pendingLargeFile = null
+                    onSwitchToOtg()
+                }) {
+                    Text("改用 OTG 讀卡機")
+                }
+            },
+        )
+    }
+
+    val triggerVideo: (CameraFile) -> Unit = { file ->
+        if (file.sizeBytes > R105Protocol.LARGE_WIFI_VIDEO_WARN_BYTES) {
+            pendingLargeFile = file
+        } else {
+            controller.openCameraVideoWithAutoStitch(file)
+        }
+    }
+
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text("相機記憶卡 (Wi-Fi)", color = R105Colors.Text, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+        Text("相機記憶卡 (點選即預覽 / 自動縫合)", color = R105Colors.Text, fontSize = 15.sp, fontWeight = FontWeight.Bold)
         if (ui.status == ConnectionStatus.CONNECTED) {
             OutlinedButton(onClick = { controller.refreshFiles() }) {
                 Text("重新整理")
@@ -120,6 +162,7 @@ private fun WifiCameraGallery(
                     .fillMaxWidth()
                     .clickable {
                         if (item.kind == FileKind.PHOTO) controller.openPhotoInViewer(item)
+                        else if (item.kind == FileKind.VIDEO) triggerVideo(item)
                     },
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -129,7 +172,7 @@ private fun WifiCameraGallery(
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            val badge = if (item.kind == FileKind.PHOTO) "📷 360° 照片" else "🎬 雙魚眼影片"
+                            val badge = if (item.kind == FileKind.PHOTO) "📷 360° 照片" else "🎬 雙魚眼影片（點擊自動縫合播放）"
                             Text(badge, color = R105Colors.Accent, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                             Text(item.name, color = R105Colors.Text, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                             val mb = "%.2f MB".format(item.sizeBytes / (1024.0 * 1024.0))
@@ -140,12 +183,9 @@ private fun WifiCameraGallery(
                                 Button(onClick = { controller.openPhotoInViewer(item) }) {
                                     Text("預覽")
                                 }
-                            } else {
-                                Button(onClick = {
-                                    controller.downloadCameraVideoToQueue(item)
-                                    onGoToStitch()
-                                }) {
-                                    Text("下載縫合", fontSize = 12.sp)
+                            } else if (item.kind == FileKind.VIDEO) {
+                                Button(onClick = { triggerVideo(item) }) {
+                                    Text("▶ 縫合播放", fontSize = 12.sp)
                                 }
                             }
                             TextButton(onClick = { controller.deleteCameraFile(item) }) {
@@ -155,7 +195,7 @@ private fun WifiCameraGallery(
                     }
                     if (item.kind == FileKind.VIDEO && item.sizeBytes > R105Protocol.LARGE_WIFI_VIDEO_WARN_BYTES) {
                         Text(
-                            "⚠️ 檔案超過 300 MB，Wi-Fi 傳輸較耗時耗電，建議改插 USB-C OTG 讀卡機至「本機/OTG」高速匯入",
+                            "⚠️ 檔案超過 300 MB，建議改插 USB-C OTG 讀卡機至「本機/OTG」高速匯入",
                             color = R105Colors.Warn,
                             fontSize = 11.sp,
                         )
@@ -205,7 +245,11 @@ private fun LocalSafGallery(
                 color = R105Colors.Surface,
                 shape = RoundedCornerShape(14.dp),
                 border = BorderStroke(1.dp, if (item.state == MediaSyncState.STITCHED_360) R105Colors.Good else R105Colors.Line),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        if (item.kind == FileKind.VIDEO) controller.openLocalVideoWithAutoStitch(item)
+                    },
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -221,25 +265,31 @@ private fun LocalSafGallery(
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (item.kind == FileKind.VIDEO) {
+                            Button(onClick = { controller.openLocalVideoWithAutoStitch(item) }) {
+                                Text(
+                                    if (item.state == MediaSyncState.STITCHED_360) "▶ 360° 播放" else "▶ 縫合並播放",
+                                    fontSize = 12.sp,
+                                )
+                            }
                             OutlinedButton(onClick = {
                                 controller.generateSeamPreview(item.uriString)
                                 onGoToStitch()
                             }) {
-                                Text("200% 接縫預覽", fontSize = 12.sp)
+                                Text("200% 接縫", fontSize = 12.sp)
                             }
-                            if (item.state != MediaSyncState.STITCHED_360) {
-                                Button(onClick = {
-                                    controller.enqueueForStitch(item)
-                                    onGoToStitch()
-                                }) {
-                                    Text("加入縫合佇列", fontSize = 12.sp)
-                                }
-                            } else if (!item.stitchedUri.isNullOrBlank()) {
-                                Button(onClick = {
+                            if (item.state == MediaSyncState.STITCHED_360 && !item.stitchedUri.isNullOrBlank()) {
+                                OutlinedButton(onClick = {
                                     controller.setReframeSource(Uri.parse(item.stitchedUri), "${item.name.substringBeforeLast('.')}_360.mp4")
                                     onGoToReframe()
                                 }) {
-                                    Text("送去剪輯", fontSize = 12.sp)
+                                    Text("剪輯", fontSize = 12.sp)
+                                }
+                            } else if (item.state != MediaSyncState.STITCHED_360) {
+                                OutlinedButton(onClick = {
+                                    controller.enqueueForStitch(item)
+                                    onGoToStitch()
+                                }) {
+                                    Text("進佇列", fontSize = 12.sp)
                                 }
                             }
                         }

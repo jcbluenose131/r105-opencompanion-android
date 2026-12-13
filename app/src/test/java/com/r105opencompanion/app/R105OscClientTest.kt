@@ -58,8 +58,11 @@ class R105OscClientTest {
             val opts = client.getOptions(sid)
             assertEquals(0.5, opts.exposureCompensation, 0.01)
             assertFalse(opts.is360Mode)
+            assertTrue(opts.cameraIdSupport.contains("half-rear-camera"))
             assertEquals(180, opts.sleepDelaySec)
             assertTrue(opts.remainingVideoMinutes > 0)
+
+            assertTrue(com.r105opencompanion.app.osc.CameraOptionsSnapshot(cameraId = "unknown").is360Mode)
 
             client.startPreviewUdp(sid)
             client.stopPreviewUdp(sid)

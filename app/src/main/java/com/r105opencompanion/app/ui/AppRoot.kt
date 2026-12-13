@@ -77,7 +77,7 @@ fun AppRoot(
         Scaffold(
             containerColor = R105Colors.Bg,
             bottomBar = {
-                if (ui.viewerPhotoBytes == null) {
+                if (ui.viewerPhotoBytes == null && ui.playerVideoUri == null) {
                     NavigationBar(containerColor = R105Colors.Surface) {
                         val itemColors = NavigationBarItemDefaults.colors(
                             selectedIconColor = R105Colors.Accent,
@@ -145,6 +145,16 @@ fun AppRoot(
                         jpegBytes = ui.viewerPhotoBytes!!,
                         onBack = { controller.closeViewer() },
                         onSaveToGallery = { controller.saveViewerPhotoToGallery() },
+                    )
+                } else if (!ui.playerVideoUri.isNullOrBlank()) {
+                    Video360PlayerScreen(
+                        videoUriString = ui.playerVideoUri!!,
+                        videoName = ui.playerVideoName,
+                        onBack = { controller.closeVideoPlayer() },
+                        onGoToReframe = {
+                            controller.closeVideoPlayer()
+                            tab = 3
+                        },
                     )
                 } else {
                     Column(modifier = Modifier.fillMaxSize()) {

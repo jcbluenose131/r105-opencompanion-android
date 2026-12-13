@@ -65,12 +65,14 @@ class R105OscClient(
         val capStatus = st.optString("_captureStatus", st.optString("captureStatus", "idle"))
         val latest = st.optString("_latestFileUrl", st.optString("latestFileUri", "")).ifEmpty { null }
         val recTime = st.optInt("_recordedTime", st.optInt("recordedTime", 0))
+        val activeSid = st.optString("sessionId", "").ifBlank { null }
         CameraState(
             fingerprint = json.optString("fingerprint", ""),
             batteryLevel = bat,
             captureStatus = capStatus,
             latestFileUri = latest,
             recordedTimeSec = recTime,
+            sessionId = activeSid,
             rawJson = raw,
         )
     }
@@ -91,11 +93,12 @@ class R105OscClient(
     }
 
     suspend fun getOptions(sessionId: String? = null): CameraOptionsSnapshot {
-        val names = JSONArray(
+        val fullNames = JSONArray(
             listOf(
                 "captureMode",
                 "captureModeSupport",
                 "_cameraId",
+                "_cameraIdSupport",
                 "whiteBalance",
                 "whiteBalanceSupport",
                 "exposureCompensation",
@@ -109,15 +112,26 @@ class R105OscClient(
                 "dateTimeZone",
             )
         )
-        val params = JSONObject().put("optionNames", names)
-        if (!sessionId.isNullOrBlank()) params.put("sessionId", sessionId)
-        val res = runCatching { executeCommand("camera.getOptions", params) }.getOrNull() ?: JSONObject()
+        val coreNames = JSONArray(
+            listOf(
+                "captureMode",
+                "captureModeSupport",
+                "whiteBalance",
+                "exposureCompensation",
+                "remainingVideoMinutes",
+                "remainingSpace",
+            )
+        )
+        val res = runCatching { executeCommand("camera.getOptions", JSONObject().put("optionNames", fullNames)) }
+            .recoverCatching { executeCommand("camera.getOptions", JSONObject().put("optionNames", coreNames)) }
+            .getOrNull() ?: JSONObject()
         val opts = res.optJSONObject("options") ?: JSONObject()
         val fmt = opts.optJSONObject("fileFormat")
         return CameraOptionsSnapshot(
             captureMode = opts.optString("captureMode", "image"),
             captureModeSupport = jsonArrayToList(opts.optJSONArray("captureModeSupport")).ifEmpty { listOf("image", "video") },
             cameraId = opts.optString("_cameraId", "full-rear-camera"),
+            cameraIdSupport = jsonArrayToList(opts.optJSONArray("_cameraIdSupport")),
             exposureProgram = opts.optInt("exposureProgram", 2),
             whiteBalance = opts.optString("whiteBalance", "auto"),
             whiteBalanceSupport = jsonArrayToList(opts.optJSONArray("whiteBalanceSupport"))
@@ -136,9 +150,17 @@ class R105OscClient(
     }
 
     suspend fun setOptions(options: JSONObject, sessionId: String? = null): JSONObject {
-        val params = JSONObject().put("options", options)
-        if (!sessionId.isNullOrBlank()) params.put("sessionId", sessionId)
-        return executeCommand("camera.setOptions", params)
+        val noSidParams = JSONObject().put("options", options)
+        return try {
+            executeCommand("camera.setOptions", noSidParams)
+        } catch (e: OscException) {
+            if (!sessionId.isNullOrBlank()) {
+                executeCommand("camera.setOptions", JSONObject().put("options", options).put("sessionId", sessionId))
+            } else {
+                val freshSid = runCatching { startSession() }.getOrNull() ?: throw e
+                executeCommand("camera.setOptions", JSONObject().put("options", options).put("sessionId", freshSid))
+            }
+        }
     }
 
     suspend fun takePicture(sessionId: String? = null): String? {
@@ -164,11 +186,13 @@ class R105OscClient(
         return if (single.isNotEmpty()) listOf(single) else emptyList()
     }
 
-    /** Triggers real-time ~15fps H.264/MPEG-TS preview over UDP port 1234. */
-    suspend fun startPreviewUdp(sessionId: String? = null) {
+    /** Triggers real-time ~15fps H.264/MPEG-TS preview over UDP port 1234 using a fresh session. */
+    suspend fun startPreviewUdp(sessionId: String? = null): String? {
+        val freshSid = runCatching { startSession() }.getOrNull() ?: sessionId
         val params = JSONObject()
-        if (!sessionId.isNullOrBlank()) params.put("sessionId", sessionId)
+        if (!freshSid.isNullOrBlank()) params.put("sessionId", freshSid)
         executeCommand("camera._startPreview", params)
+        return freshSid
     }
 
     suspend fun stopPreviewUdp(sessionId: String? = null) {
@@ -222,37 +246,81 @@ class R105OscClient(
         bytes
     }
 
-    /** Streams a full-size video or photo over Wi-Fi directly into [destFile] to avoid heap OOM. */
-    suspend fun downloadFileToFile(fileUri: String, destFile: java.io.File): Long = withContext(Dispatchers.IO) {
-        val targetUrl = if (fileUri.startsWith("http://") || fileUri.startsWith("https://")) {
-            URL(fileUri)
-        } else {
-            URL("$baseUrl/osc/commands/execute")
+    /**
+     * Streams a full-size video or photo over Wi-Fi directly into [destFile] to avoid heap OOM.
+     * Uses direct HTTP GET (`http://192.168.43.1:6624/media/e/...`) for `/media/` paths on real R105
+     * (faster, zero OSC overhead, Accept-Ranges supported) and falls back to POST `camera.getImage`.
+     */
+    suspend fun downloadFileToFile(
+        fileUri: String,
+        destFile: java.io.File,
+        onBytes: (Long, Long) -> Unit = { _, _ -> },
+    ): Long = withContext(Dispatchers.IO) {
+        val canDirectGet = fileUri.startsWith("http://") || fileUri.startsWith("https://") || fileUri.startsWith("/")
+        if (canDirectGet) {
+            val directUrl = if (fileUri.startsWith("/")) URL("$baseUrl$fileUri") else URL(fileUri)
+            val getResult = runCatching {
+                val conn = (if (network != null) network.openConnection(directUrl) else directUrl.openConnection()) as HttpURLConnection
+                conn.connectTimeout = connectTimeoutMs
+                conn.readTimeout = 180_000
+                conn.requestMethod = "GET"
+                conn.useCaches = false
+                try {
+                    val code = conn.responseCode
+                    if (code !in 200..299) throw OscException("download_$code", "GET download failed ($code)")
+                    val total = conn.contentLengthLong
+                    conn.inputStream.use { input ->
+                        destFile.outputStream().use { out ->
+                            val buf = ByteArray(65_536)
+                            var copied = 0L
+                            while (true) {
+                                val r = input.read(buf)
+                                if (r < 0) break
+                                out.write(buf, 0, r)
+                                copied += r
+                                onBytes(copied, total)
+                            }
+                            return@runCatching copied
+                        }
+                    }
+                } finally {
+                    conn.disconnect()
+                }
+            }
+            if (getResult.isSuccess) return@withContext getResult.getOrThrow()
         }
-        val conn = (if (network != null) network.openConnection(targetUrl) else targetUrl.openConnection()) as HttpURLConnection
+
+        val execUrl = URL("$baseUrl/osc/commands/execute")
+        val conn = (if (network != null) network.openConnection(execUrl) else execUrl.openConnection()) as HttpURLConnection
         conn.connectTimeout = connectTimeoutMs
         conn.readTimeout = 180_000
         conn.useCaches = false
         try {
-            if (fileUri.startsWith("http://") || fileUri.startsWith("https://")) {
-                conn.requestMethod = "GET"
-            } else {
-                conn.requestMethod = "POST"
-                conn.doOutput = true
-                conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
-                val payload = JSONObject()
-                    .put("name", "camera.getImage")
-                    .put("parameters", JSONObject().put("fileUri", fileUri))
-                    .toString()
-                conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
-            }
+            conn.requestMethod = "POST"
+            conn.doOutput = true
+            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            val payload = JSONObject()
+                .put("name", "camera.getImage")
+                .put("parameters", JSONObject().put("fileUri", fileUri))
+                .toString()
+            conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
             val code = conn.responseCode
             if (code !in 200..299) {
                 throw OscException("download_$code", "Streaming download failed ($code)")
             }
+            val total = conn.contentLengthLong
             conn.inputStream.use { input ->
                 destFile.outputStream().use { out ->
-                    return@withContext input.copyTo(out, bufferSize = 65_536)
+                    val buf = ByteArray(65_536)
+                    var copied = 0L
+                    while (true) {
+                        val r = input.read(buf)
+                        if (r < 0) break
+                        out.write(buf, 0, r)
+                        copied += r
+                        onBytes(copied, total)
+                    }
+                    return@withContext copied
                 }
             }
         } finally {
@@ -269,11 +337,33 @@ class R105OscClient(
 
     suspend fun getLivePreviewFrame(): ByteArray = withContext(Dispatchers.IO) {
         val payload = JSONObject().put("name", "camera.getLivePreview").put("parameters", JSONObject()).toString()
-        val (status, contentType, bytes) = request("POST", "/osc/commands/execute", payload, customReadTimeoutMs = 5000)
-        if (status !in 200..299 || !contentType.startsWith("image/")) {
-            throw OscException("preview_$status", "Live preview frame unavailable ($status)")
+        val (status, contentType, bytes) = request("POST", "/osc/commands/execute", payload, customReadTimeoutMs = 10_000)
+        if (status in 200..299 && contentType.startsWith("image/")) {
+            return@withContext bytes
         }
-        bytes
+        if (status in 200..299 && contentType.contains("multipart")) {
+            val extracted = extractFirstJpeg(bytes)
+            if (extracted != null) return@withContext extracted
+        }
+        val preview = bytes.decodeToString(0, minOf(bytes.size, 240))
+        throw OscException("preview_$status", "Live preview frame unavailable ($status, $contentType): $preview")
+    }
+
+    private fun extractFirstJpeg(data: ByteArray): ByteArray? {
+        var soi = -1
+        for (i in 0 until data.size - 1) {
+            if (data[i] == 0xFF.toByte() && data[i + 1] == 0xD8.toByte()) {
+                soi = i
+                break
+            }
+        }
+        if (soi < 0) return null
+        for (i in soi + 2 until data.size - 1) {
+            if (data[i] == 0xFF.toByte() && data[i + 1] == 0xD9.toByte()) {
+                return data.copyOfRange(soi, i + 2)
+            }
+        }
+        return null
     }
 
     suspend fun deleteFile(fileUri: String) {

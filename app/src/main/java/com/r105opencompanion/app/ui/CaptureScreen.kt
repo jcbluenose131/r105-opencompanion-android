@@ -66,11 +66,11 @@ fun CaptureScreen(
 
     var showManualExposure by remember { mutableStateOf(false) }
     var selectedProj by remember { mutableStateOf(LiveViewProjection.SPHERE_360) }
-    var udpStreamRequested by remember { mutableStateOf(false) }
 
     DisposableEffect(Unit) {
         onDispose {
-            if (udpStreamRequested) controller.stopUdpLiveView()
+            controller.stopUdpLiveView()
+            controller.stopLivePreview()
         }
     }
 
@@ -91,7 +91,7 @@ fun CaptureScreen(
         ) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 val frame = ui.previewFrame
-                if (udpStreamRequested && ui.useUdpLiveView && !ui.isMockMode && !ui.state.isRecording) {
+                if (ui.isUdpLiveActive && ui.useUdpLiveView && !ui.isMockMode && !ui.state.isRecording) {
                     AndroidView(
                         factory = { ctx ->
                             LiveViewGlSurface(
@@ -122,7 +122,7 @@ fun CaptureScreen(
                             )
                         }
                     }
-                } else if (frame != null && ui.isLivePreviewActive) {
+                } else if (ui.isLivePreviewActive && frame != null) {
                     val bmp = remember(frame) { BitmapFactory.decodeByteArray(frame, 0, frame.size) }
                     if (bmp != null) {
                         Image(
@@ -131,7 +131,11 @@ fun CaptureScreen(
                             contentScale = ContentScale.Fit,
                             modifier = Modifier.fillMaxSize(),
                         )
+                    } else {
+                        Text("正在解碼即時影像…", color = R105Colors.TextMuted, fontSize = 13.sp)
                     }
+                } else if (ui.isLivePreviewActive) {
+                    Text("正在連線相機取得即時畫面…", color = R105Colors.Accent, fontSize = 14.sp)
                 } else {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -161,7 +165,7 @@ fun CaptureScreen(
                     }
                 }
 
-                if (ui.showSeamGuide && !udpStreamRequested) {
+                if (ui.showSeamGuide && !ui.isUdpLiveActive) {
                     Canvas(modifier = Modifier.fillMaxSize()) {
                         val midX = size.width / 2f
                         drawLine(
@@ -190,18 +194,10 @@ fun CaptureScreen(
                 label = { Text(if (ui.options.is360Mode) "360° 雙鏡" else "180° 單鏡", fontSize = 12.sp) },
             )
             OutlinedButton(
-                onClick = {
-                    if (ui.useUdpLiveView && !ui.isMockMode) {
-                        val next = !udpStreamRequested
-                        udpStreamRequested = next
-                        if (!next) controller.stopUdpLiveView()
-                    } else {
-                        controller.toggleLivePreview(peekSeconds = 5)
-                    }
-                },
+                onClick = { controller.requestLivePreviewToggle() },
             ) {
-                val active = udpStreamRequested || ui.isLivePreviewActive
-                Text(if (active) "關閉預覽" else if (ui.useUdpLiveView && !ui.isMockMode) "15fps 預覽" else "5 秒預覽", fontSize = 12.sp)
+                val active = ui.isUdpLiveActive || ui.isLivePreviewActive
+                Text(if (active) "關閉預覽" else "即時預覽", fontSize = 12.sp)
             }
             OutlinedButton(onClick = { controller.setShowSeamGuide(!ui.showSeamGuide) }) {
                 Text(if (ui.showSeamGuide) "隱藏接縫" else "接縫線", fontSize = 12.sp)
@@ -281,6 +277,16 @@ fun CaptureScreen(
             }
         }
 
+        val justRecorded = ui.lastRecordedCameraFile
+        if (!ui.state.isRecording && justRecorded != null) {
+            Button(
+                onClick = { controller.openCameraVideoWithAutoStitch(justRecorded) },
+                colors = ButtonDefaults.buttonColors(containerColor = R105Colors.Good),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("▶ 一鍵下載＋自動縫合觀看剛錄的 ${justRecorded.name}", color = Color(0xFF04220E), fontWeight = FontWeight.Bold, fontSize = 12.sp)
+            }
+        }
         if (!ui.state.isRecording) {
             TextButton(
                 onClick = { controller.startOfflineLongRecord() },
