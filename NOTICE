@@ -1,0 +1,14 @@
+R105 OpenCompanion
+Copyright (C) 2026 jcbluenose131
+Licensed under GNU General Public License v3.0 (GPL-3.0). See LICENSE.
+
+Third-Party Attributions & Adapted Components:
+1. simoneluconi/Revive360 (https://github.com/simoneluconi/Revive360) - GPL-3.0
+   Adapted patterns and OpenGL ES 3.0 360° equirectangular panorama viewer,
+   WifiNetworkSpecifier / CompanionDeviceManager dual-Wi-Fi link management,
+   GPano Photo Sphere XMP tagging, and atomic MediaStore IS_PENDING saver.
+2. ozenc/LG-R105-Camera-App (https://github.com/ozenc/LG-R105-Camera-App)
+   Reference for LG R105 Open Spherical Camera (OSC) HTTP API on port 6624 and
+   SSID/default passphrase convention.
+3. RuhanSA079/LGE_R105_Python (https://github.com/RuhanSA079/LGE_R105_Python)
+   Reference for LG R105 vendor OSC endpoints, thumbnail fetching, and live preview behavior.
